@@ -31,6 +31,18 @@ def test_train_then_evaluate(run_script, args, normalised):
     assert re.search(r"Mean reward over 2 episodes: -?\d", out)
 
 
+def test_models_with_the_old_observation_bounds_still_evaluate(run_script, tmp_path):
+    import gymnasium as gym
+    from rl_utils.envs import LUNAR_LANDER_ID
+    from stable_baselines3 import PPO
+
+    env = gym.make(LUNAR_LANDER_ID)
+    space = env.observation_space
+    env.observation_space = gym.spaces.Box(space.low * 0.6, space.high * 0.6, dtype=space.dtype)
+    PPO("MlpPolicy", env, device="cpu").save(tmp_path / "old.zip")
+    assert "Episode 1" in run_script(EVAL, "--no-render", "--episodes", 1, "--model-path", "old.zip").stdout
+
+
 def test_pong_smoke(run_script):
     pytest.importorskip("ale_py")
     run_script("reinforcement_learning/scripts/train_pong_dqn.py", "--smoke")

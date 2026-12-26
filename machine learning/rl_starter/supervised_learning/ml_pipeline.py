@@ -136,7 +136,7 @@ def get_models(task: str, n_estimators: int = 200) -> dict[str, object]:
             "Logistic Regression": LogisticRegression(max_iter=2000, random_state=42),
             "Random Forest": RandomForestClassifier(n_estimators=n_estimators, random_state=42),
             "Gradient Boosting": GradientBoostingClassifier(n_estimators=n_estimators, random_state=42),
-            "SVM (RBF)": SVC(probability=True, random_state=42),
+            "SVM (RBF)": SVC(random_state=42),
             "KNN": KNeighborsClassifier(),
             "Decision Tree": DecisionTreeClassifier(random_state=42),
         }
@@ -240,7 +240,7 @@ def save_roc_curves(pipe: Pipeline, X_test, y_test, labels, tag: str) -> None:
     if len(labels) == 2:
         RocCurveDisplay.from_estimator(pipe, X_test, y_test, ax=ax)
     else:  # one curve per class against all the others
-        scores = pipe.predict_proba(X_test)
+        scores = pipe.predict_proba(X_test) if hasattr(pipe, "predict_proba") else pipe.decision_function(X_test)
         for i, label in enumerate(labels):
             is_class = y_test == i
             if is_class.any() and not is_class.all():

@@ -10,14 +10,14 @@ Hands-on projects with **Google Gemma** — the open-weight family of lightweigh
 | `chat.py` | Interactive multi-turn chat with Gemma-IT (instruction-tuned) in the terminal |
 | `finetune_lora.py` | LoRA fine-tuning on a custom dataset — train Gemma on your own data with minimal VRAM |
 | `rag_pipeline.py` | Retrieval-Augmented Generation: embed documents, retrieve relevant chunks, generate grounded answers |
-| `summarizer.py` | Document summarisation with chunked long-text support and extractive/abstractive modes |
-| `structured_output.py` | Force Gemma to output valid JSON, lists, or specific schemas for data extraction |
+| `summarizer.py` | Document summarisation with chunked long-text support, as prose or bullet points |
+| `structured_output.py` | Ask Gemma for JSON with the fields of a schema, check the fields, and retry when some are missing |
 | `embeddings.py` | Extract sentence/document embeddings from Gemma hidden states for similarity search & clustering |
 | `benchmark.py` | Benchmark Gemma inference: tokens/sec, memory usage, quantisation comparison (FP16 vs INT8 vs INT4) |
 
 ## Quick Start
 
-```powershell
+```bash
 pip install -r requirements.txt
 
 # Basic text generation
@@ -33,7 +33,7 @@ python finetune_lora.py --dataset data/my_dataset.jsonl --epochs 3
 python rag_pipeline.py --docs data/documents/ --query "What is the main finding?"
 
 # Benchmark inference speed
-python benchmark.py --model google/gemma-2-2b --quantize int8
+python benchmark.py --model google/gemma-2-2b --quants int8
 ```
 
 ## Supported Models
@@ -51,4 +51,6 @@ python benchmark.py --model google/gemma-2-2b --quantize int8
 - Gemma models require accepting Google's license on [Hugging Face](https://huggingface.co/google/gemma-2-2b) and setting a `HF_TOKEN` environment variable
 - All scripts default to `gemma-2-2b-it` (2B instruction-tuned) — runs on a single consumer GPU
 - INT8/INT4 quantisation via bitsandbytes dramatically reduces memory requirements
-- LoRA fine-tuning works on GPUs with as little as 8 GB VRAM
+- LoRA fine-tuning needs an NVIDIA GPU, and works on GPUs with as little as 8 GB VRAM
+- Weights load in bfloat16 on GPUs that support it, float16 on others and float32 on CPU. The benchmark always uses float16 for its `fp16` runs
+- The tests run these functions on a tiny random Gemma 2, not on the real weights

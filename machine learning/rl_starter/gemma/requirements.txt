@@ -1,5 +1,5 @@
 torch>=2.3
-transformers>=4.56
+transformers>=4.56,<6
 accelerate>=1.0
 bitsandbytes>=0.46.1
 peft>=0.17

@@ -45,7 +45,9 @@ def main() -> None:
         env.training = False
         env.norm_reward = False
 
-    model = PPO.load(str(model_path), env=env, device=device)
+    # v2 declared narrower observation bounds, and loading insists that they match exactly
+    spaces = {"observation_space": env.observation_space}
+    model = PPO.load(str(model_path), env=env, device=device, custom_objects=spaces)
 
     run_episodes(model, env, args.episodes)
     env.close()

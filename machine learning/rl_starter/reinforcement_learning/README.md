@@ -6,42 +6,56 @@ Train game-playing agents with **Gymnasium + Stable-Baselines3 + PyTorch CUDA**.
 
 | Agent | Environment | Algorithm | Observations |
 |-------|-------------|-----------|-------------|
-| LunarLander | `LunarLander-v2` | PPO | Vectorised envs, optional VecNormalize |
+| LunarLander | `LunarLander-v3` | PPO | Vectorised envs, optional VecNormalize |
 | Pong | `ALE/Pong-v5` | DQN | Atari frame-stacking, CNN policy |
 
 ## Quick Start
 
-```powershell
-# Install (creates .venv with CUDA PyTorch)
-.\scripts\install_windows.ps1
+```bash
+pip install -r requirements.txt
+
+# Quick check: a few hundred steps, saved under models/smoke
+python scripts/train_lunarlander_ppo.py --smoke
 
 # Train LunarLander
-.\.venv\Scripts\python.exe .\scripts\train_lunarlander_ppo.py --timesteps 500000 --n-envs 16
+python scripts/train_lunarlander_ppo.py --timesteps 500000 --n-envs 16
 
-# Evaluate (renders the game)
-.\.venv\Scripts\python.exe .\scripts\eval_lunarlander_ppo.py --episodes 5
+# Evaluate (opens a window and prints each episode's reward)
+python scripts/eval_lunarlander_ppo.py --episodes 5
+python scripts/eval_lunarlander_ppo.py --episodes 5 --no-render
 ```
+
+On Windows, `.\scripts\install_windows.ps1` makes a `.venv` here with a CUDA build of PyTorch. Then activate it with `.\.venv\Scripts\Activate.ps1` and use the same commands.
+
+With `--vec-normalize`, training also saves `<run name>_vecnormalize.pkl` next to the model, and evaluation picks it up by itself.
+
+LunarLander moved from v2 to v3 when Gymnasium 1.0 dropped v2. Observations and actions have the same layout, and the evaluation script accepts models trained on v2.
 
 ## Pong (Atari)
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install "gymnasium[atari]==0.29.1" "autorom[accept-rom-license]"
-.\.venv\Scripts\python.exe -m autorom
-.\.venv\Scripts\python.exe .\scripts\train_pong_dqn.py --timesteps 1000000
-.\.venv\Scripts\python.exe .\scripts\eval_pong_dqn.py --episodes 3
+```bash
+pip install -r requirements-atari.txt   # the game ROMs come with it
+python scripts/train_pong_dqn.py --timesteps 1000000
+python scripts/eval_pong_dqn.py --episodes 3
 ```
+
+The replay buffer holds 100,000 stacked frames, which takes about 6 GB of memory.
+
+Each chosen action is repeated for 4 frames. Older versions of these scripts repeated it for 16 by accident, so retrain a Pong model made before that change.
 
 ## Web UI
 
-```powershell
-.\.venv\Scripts\python.exe .\scripts\ui_server.py
-# Open http://127.0.0.1:8000
+```bash
+python scripts/ui_server.py             # then open http://127.0.0.1:8000
+python scripts/ui_server.py --port 8080
 ```
+
+The page starts training processes, so the server only listens on this computer, ignores requests that other websites send to it, and only loads models from the `models` folder. A `.zip` model can run code when it is loaded, so only put files there that you trust.
 
 ## TensorBoard
 
-```powershell
-.\.venv\Scripts\tensorboard.exe --logdir .\runs
+```bash
+tensorboard --logdir runs
 ```
 
 ## Key Files
@@ -57,6 +71,9 @@ scripts/
 
 rl_utils/
 ├── callbacks.py               # Checkpoint & evaluation callbacks
+├── device.py                  # CPU / CUDA choice
+├── envs.py                    # Environment names and the Pong wrappers
+├── evaluation.py              # Episode loop shared by the eval scripts
 ├── paths.py                   # Project path helpers
 └── seeding.py                 # Reproducibility utilities
 ```

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# Gymnasium 1.0 removed LunarLander-v2. v3 has the same observations and actions.
+# Gymnasium 1.0 removed LunarLander-v2. v3 has the same observation and action layout.
 LUNAR_LANDER_ID = "LunarLander-v3"
 
 ATARI_INSTALL_HELP = (

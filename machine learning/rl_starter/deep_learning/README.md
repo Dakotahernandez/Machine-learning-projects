@@ -20,11 +20,10 @@ From-scratch PyTorch deep learning: custom CNN architectures, training loops, le
 ### `fashion_autoencoder.py` — Fashion-MNIST Autoencoder
 - Convolutional autoencoder for image compression & reconstruction
 - Latent space visualization with t-SNE
-- Anomaly detection using reconstruction error
 
 ## Quick Start
 
-```powershell
+```bash
 pip install -r requirements.txt
 
 # MNIST CNN
@@ -35,4 +34,7 @@ python cifar10_resnet.py --epochs 50 --device auto
 
 # Fashion Autoencoder
 python fashion_autoencoder.py --epochs 20 --device auto
+
+# Quick check: random images, one epoch, no download
+python mnist_cnn.py --smoke
 ```

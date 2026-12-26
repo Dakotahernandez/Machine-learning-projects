@@ -8,7 +8,6 @@ PyTorch NLP from scratch: LSTM sentiment analysis, text classification, and word
 - Bidirectional LSTM with learned word embeddings
 - Packed sequences for variable-length input
 - Achieves **85%+** accuracy on IMDB movie reviews
-- Attention-weighted visualisation of important words
 
 ### `text_classifier.py` — Multi-class News Classification
 - TextCNN (Kim 2014) — parallel convolutions over word embeddings
@@ -23,7 +22,7 @@ PyTorch NLP from scratch: LSTM sentiment analysis, text classification, and word
 
 ## Quick Start
 
-```powershell
+```bash
 pip install -r requirements.txt
 
 # Sentiment analysis (downloads IMDB automatically)
@@ -34,4 +33,9 @@ python text_classifier.py --epochs 10 --device auto
 
 # Word embeddings
 python word_embeddings.py --epochs 5
+
+# Quick check: made-up sentences, one epoch, no download
+python sentiment_lstm.py --smoke
 ```
+
+The tokenizers, vocabularies and dataset loading are all in these scripts. torchtext is not needed.

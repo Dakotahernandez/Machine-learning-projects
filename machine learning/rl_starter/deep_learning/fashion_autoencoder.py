@@ -142,7 +142,8 @@ def save_latent_tsne(model, loader, device) -> None:
     Y = np.concatenate(all_y)[:5000]
 
     print("  Computing t-SNE (this may take a moment) ...")
-    tsne = TSNE(n_components=2, perplexity=30, random_state=42)
+    init = "pca" if Z.shape[1] > 1 else "random"  # PCA cannot make 2 dimensions out of 1
+    tsne = TSNE(n_components=2, perplexity=30, init=init, random_state=42)
     Z2 = tsne.fit_transform(Z)
 
     fig, ax = plt.subplots(figsize=(10, 8))

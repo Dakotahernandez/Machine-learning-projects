@@ -6,13 +6,13 @@ End-to-end supervised learning with **scikit-learn**: automated data preprocessi
 
 ### `ml_pipeline.py` — Full ML Pipeline
 - Automated feature engineering (scaling, encoding, imputation)
-- Trains & compares **8 algorithms** side-by-side:
+- Trains & compares **7 algorithms** side-by-side:
   - Logistic Regression / Ridge Regression
   - Random Forest, Gradient Boosting, XGBoost
   - SVM, KNN, Decision Tree
 - Stratified K-Fold cross-validation
 - Grid search hyperparameter tuning on the best model
-- Confusion matrix, ROC curves, feature importance plots
+- Confusion matrix, ROC curves (one per class), feature importance plots
 - Works on **any** CSV dataset (auto-detects classification vs regression)
 
 ### `ensemble_stacking.py` — Advanced Ensemble Methods
@@ -22,7 +22,7 @@ End-to-end supervised learning with **scikit-learn**: automated data preprocessi
 
 ## Quick Start
 
-```powershell
+```bash
 pip install -r requirements.txt
 
 # Run full pipeline on built-in datasets
@@ -36,6 +36,9 @@ python ml_pipeline.py --csv data.csv --target price
 
 # Stacking ensembles
 python ensemble_stacking.py --dataset iris
+
+# Quick check with small models
+python ml_pipeline.py --smoke
 ```
 
 ## Sample Output

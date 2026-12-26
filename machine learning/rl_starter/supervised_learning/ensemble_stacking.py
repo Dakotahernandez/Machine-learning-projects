@@ -18,6 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from pathlib import Path
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.datasets import load_iris, load_wine, load_digits, load_diabetes
 from sklearn.ensemble import (
     GradientBoostingClassifier,
@@ -51,7 +52,11 @@ def build_classifiers(n_estimators: int = 100):
     base = [
         ("rf", RandomForestClassifier(n_estimators=n_estimators, random_state=42)),
         ("gb", GradientBoostingClassifier(n_estimators=n_estimators, random_state=42)),
-        ("svm", Pipeline([("scale", StandardScaler()), ("svc", SVC(probability=True, random_state=42))])),
+        # soft voting needs probabilities, which SVC only gives through calibration
+        ("svm", Pipeline([
+            ("scale", StandardScaler()),
+            ("svc", CalibratedClassifierCV(SVC(random_state=42), ensemble=False)),
+        ])),
         ("knn", Pipeline([("scale", StandardScaler()), ("knn", KNeighborsClassifier())])),
     ]
     stacker = StackingClassifier(

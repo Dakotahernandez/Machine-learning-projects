@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install ruff pytest
@@ -55,8 +55,8 @@ jobs:
           - { os: macos-latest, project: deep_learning }
           - { os: macos-latest, project: reinforcement_learning }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -77,17 +77,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r nlp/requirements.txt && python -c "import torchtext" || echo "BEFORE nlp failed"
-      - run: pip install -r supervised_learning/requirements.txt
-      - run: python supervised_learning/ml_pipeline.py --dataset iris || echo "BEFORE iris failed"
-      - run: pip install -r time_series/requirements.txt
-      - run: python time_series/lstm_forecaster.py --epochs 1 --horizon 5 || echo "BEFORE horizon failed"
-      - run: pip install -r reinforcement_learning/requirements.txt || echo "BEFORE rl install failed"
+      - run: pip install -r reinforcement_learning/requirements.txt && pip list | grep -iE "numpy|torch|gymnasium" || echo "BEFORE rl install failed"
       - run: cd reinforcement_learning && python scripts/train_lunarlander_ppo.py --timesteps 1000 --n-envs 2 || echo "BEFORE rl train failed"
+      - run: pip install transformers peft datasets matplotlib accelerate
+      - run: |
+          cat > /tmp/probe.py <<'P'
+          import sys; sys.path.insert(0, "gemma")
+          from tokenizers import Tokenizer, models, pre_tokenizers
+          from transformers import PreTrainedTokenizerFast
+          import finetune_lora as f
+          raw = Tokenizer(models.WordLevel({"<pad>": 0, "<unk>": 1}, unk_token="<unk>")); raw.pre_tokenizer = pre_tokenizers.Whitespace()
+          tok = PreTrainedTokenizerFast(tokenizer_object=raw, pad_token="<pad>", unk_token="<unk>")
+          rows = [f.format_example(r, tok) for r in f.DEMO_DATA[:4]]
+          f.DataCollatorForLanguageModeling(tokenizer=tok, mlm=False)([dict(r) for r in rows])
+          print("BEFORE collator fine")
+          P
+          python /tmp/probe.py || echo "BEFORE collator failed"

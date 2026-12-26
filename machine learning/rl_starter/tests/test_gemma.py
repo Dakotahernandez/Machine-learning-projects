@@ -6,11 +6,14 @@ tensor shape, dtype and library call is real.
 """
 
 import json
+import os
 import re
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
+os.environ["HF_HUB_OFFLINE"] = "1"  # prove that no test needs the Hugging Face Hub
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("transformers")
