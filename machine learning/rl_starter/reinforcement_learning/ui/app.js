@@ -9,6 +9,7 @@ const modelSelect = document.getElementById("model_path");
 const runNameEl = document.getElementById("run_name");
 const nEnvsEl = document.getElementById("n_envs");
 const doneBanner = document.getElementById("done-banner");
+const runErrorEl = document.getElementById("run-error");
 const vecEnvRow = document.getElementById("row-vec-env");
 const vecNormRow = document.getElementById("row-vec-norm");
 
@@ -48,6 +49,11 @@ async function postJson(url, payload) {
     body: JSON.stringify(payload),
   });
   return res.json();
+}
+
+function showRunError(message) {
+  runErrorEl.textContent = message ? `Not started: ${message}` : "";
+  runErrorEl.classList.toggle("hidden", !message);
 }
 
 async function refreshStatus() {
@@ -123,11 +129,13 @@ runBtn.addEventListener("click", async () => {
   if (!isTrain) {
     payload.device = payload.eval_device;
   }
-  await postJson("/run", payload);
+  const result = await postJson("/run", payload);
   await refreshStatus();
+  showRunError(result.error);
 });
 
 stopBtn.addEventListener("click", async () => {
+  showRunError("");
   await postJson("/stop", {});
   await refreshStatus();
 });

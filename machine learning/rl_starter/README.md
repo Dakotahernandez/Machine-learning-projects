@@ -8,7 +8,7 @@ A comprehensive collection of machine learning projects spanning classical ML, d
 
 | # | Project | Domain | Highlights |
 |:-:|---------|--------|------------|
-| 1 | [**Supervised Learning**](supervised_learning/) | Classical ML | 8-algorithm pipeline, auto-preprocessing, grid search tuning, ensemble stacking |
+| 1 | [**Supervised Learning**](supervised_learning/) | Classical ML | 7-algorithm pipeline, auto-preprocessing, grid search tuning, ensemble stacking |
 | 2 | [**Deep Learning**](deep_learning/) | Neural Networks | MNIST CNN (99%+), CIFAR-10 ResNet with AMP, Fashion-MNIST autoencoder + t-SNE |
 | 3 | [**NLP**](nlp/) | Natural Language | IMDB sentiment LSTM, AG News TextCNN, Word2Vec with analogy solving |
 | 4 | [**Computer Vision**](computer_vision/) | Vision | Transfer learning (5 architectures), Grad-CAM attention maps, feature clustering + UMAP |
@@ -26,7 +26,7 @@ A comprehensive collection of machine learning projects spanning classical ML, d
 | **Deep Learning** | PyTorch, torchvision, CUDA/AMP |
 | **Classical ML** | scikit-learn, XGBoost, statsmodels |
 | **LLMs** | HuggingFace Transformers, PEFT/LoRA, bitsandbytes, FAISS |
-| **Visualisation** | Matplotlib, Seaborn, TensorBoard, UMAP, t-SNE |
+| **Visualisation** | Matplotlib, TensorBoard, UMAP, t-SNE |
 | **RL** | Stable-Baselines3, Gymnasium |
 | **Data** | pandas, NumPy |
 
@@ -36,7 +36,7 @@ A comprehensive collection of machine learning projects spanning classical ML, d
 
 ```
 ├── supervised_learning/          # Classical ML pipeline + ensemble methods
-│   ├── ml_pipeline.py            #   Auto-preprocessing, 8 algorithms, grid search
+│   ├── ml_pipeline.py            #   Auto-preprocessing, 7 algorithms, grid search
 │   ├── ensemble_stacking.py      #   Stacking & voting ensembles
 │   └── requirements.txt
 │
@@ -74,6 +74,8 @@ A comprehensive collection of machine learning projects spanning classical ML, d
 │   ├── ui/                       #   Browser-based control panel
 │   └── requirements.txt
 │
+├── tests/                        # One test file per project, used by CI
+│
 ├── gemma/                        # Google Gemma LLM experiments
 │   ├── text_generation.py        #   6 decoding strategies, quantisation
 │   ├── chat.py                   #   Multi-turn interactive chat
@@ -94,32 +96,31 @@ A comprehensive collection of machine learning projects spanning classical ML, d
 
 Each project is self-contained with its own `requirements.txt`. Pick any project and go:
 
-```powershell
+```bash
 # Create a shared virtual environment
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+source .venv/bin/activate        # Linux and macOS
+.\.venv\Scripts\Activate.ps1     # Windows PowerShell
 
-# Install PyTorch with CUDA
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-
-# Then install per-project deps
+# Install the project you want
 pip install -r supervised_learning/requirements.txt
-pip install -r deep_learning/requirements.txt
-# ... etc
 ```
 
-Or install everything at once:
+On Windows, install PyTorch first if you have an NVIDIA GPU, because the default Windows build is CPU only. [pytorch.org](https://pytorch.org/get-started/locally/) gives the right command for your card.
 
-```powershell
-pip install scikit-learn xgboost pandas matplotlib seaborn tqdm statsmodels umap-learn
-pip install stable-baselines3 gymnasium tensorboard
+Add `--smoke` to any training script outside `gemma/` to check your setup in seconds, with made-up data and no download:
+
+```bash
+python deep_learning/cifar10_resnet.py --smoke
 ```
+
+If you redirect a script's output to a file on Windows, set `$env:PYTHONUTF8 = "1"` first, because the scripts print symbols that the default Windows encoding lacks.
 
 ---
 
 ## Highlights
 
-### Supervised Learning — Compete 8 algorithms in one command
+### Supervised Learning — Compete 7 algorithms in one command
 ```powershell
 python supervised_learning/ml_pipeline.py --dataset iris
 ```
@@ -153,15 +154,15 @@ Compare LSTM and Transformer architectures on the same forecasting task.
 ### Reinforcement Learning — Train a LunarLander Agent
 ```powershell
 cd reinforcement_learning
-.\scripts\install_windows.ps1
-.\.venv\Scripts\python.exe .\scripts\train_lunarlander_ppo.py --timesteps 500000 --n-envs 16
-.\.venv\Scripts\python.exe .\scripts\ui_server.py  # web UI at localhost:8000
+pip install -r requirements.txt   # or .\scripts\install_windows.ps1 for a new .venv with CUDA PyTorch
+python scripts/train_lunarlander_ppo.py --timesteps 500000 --n-envs 16
+python scripts/ui_server.py       # web UI at http://127.0.0.1:8000
 ```
 
 ### Gemma — Chat, Fine-tune, and RAG with Google's Open LLM
 ```powershell
 pip install -r gemma/requirements.txt
-python gemma/chat.py --quant int4                       # interactive chat
+python gemma/chat.py --quantize int4                     # interactive chat
 python gemma/finetune_lora.py --epochs 3                # LoRA fine-tune
 python gemma/rag_pipeline.py --query "How do transformers work?"
 python gemma/benchmark.py --quants fp16 int8 int4       # speed comparison
@@ -173,5 +174,5 @@ Text generation with 6 strategies, RAG with FAISS, structured JSON extraction, s
 ## Requirements
 
 - **Python** 3.10+
-- **GPU** recommended (NVIDIA + CUDA) but all projects work on CPU
-- **Windows** 10/11 (tested), Linux/macOS should work with minor path changes
+- **GPU** recommended (NVIDIA + CUDA). Everything but the Gemma LoRA fine-tuning also runs on CPU, slowly for the image models and very slowly for Gemma
+- **Windows**, **Linux** and **macOS**. CI runs every project on Linux, three on Windows and two on macOS

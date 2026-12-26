@@ -19,17 +19,20 @@ From-scratch implementations of generative adversarial networks and variational 
 
 ## Quick Start
 
-```powershell
+```bash
 pip install -r requirements.txt
 
 # Train DCGAN on MNIST (generates handwritten digits)
 python dcgan.py --epochs 50 --device auto
 
-# Train DCGAN on CelebA faces (requires manual download)
+# Train DCGAN on CelebA faces (pip install gdown first, or put the files in data/celeba yourself)
 python dcgan.py --dataset celeba --epochs 25 --device auto
 
 # Train VAE on MNIST
 python vae.py --epochs 30 --device auto
+
+# Quick check: random images, one epoch, no download
+python dcgan.py --smoke
 ```
 
 ## Sample Results

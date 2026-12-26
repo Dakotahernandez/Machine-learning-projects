@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: machine learning/rl_starter
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install ruff pytest
+      # E9: syntax errors, F: undefined names, unused imports and similar
+      - run: ruff check --select E9,F .
+      - run: pytest tests/test_ui_server.py
+
+  smoke:
+    name: ${{ matrix.project }} (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.12"]
+        project:
+          - supervised_learning
+          - deep_learning
+          - nlp
+          - computer_vision
+          - generative
+          - time_series
+          - reinforcement_learning
+          - gemma
+        include:
+          # the oldest and newest supported Python, then Windows and macOS
+          - { os: ubuntu-latest, python: "3.10", project: deep_learning }
+          - { os: ubuntu-latest, python: "3.10", project: time_series }
+          - { os: ubuntu-latest, python: "3.14", project: reinforcement_learning }
+          - { os: windows-latest, python: "3.12", project: supervised_learning }
+          - { os: windows-latest, python: "3.12", project: nlp }
+          - { os: windows-latest, python: "3.12", project: reinforcement_learning }
+          - { os: macos-latest, python: "3.12", project: deep_learning }
+          - { os: macos-latest, python: "3.12", project: reinforcement_learning }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: machine learning/rl_starter/${{ matrix.project }}/requirements*.txt
+      - name: Install CPU build of PyTorch
+        if: matrix.project != 'supervised_learning'
+        run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - name: Install project requirements
+        run: pip install pytest $(for f in "$PROJECT"/requirements*.txt; do echo "-r $f"; done)
+        env:
+          PROJECT: ${{ matrix.project }}
+      - run: pytest "tests/test_$PROJECT.py"
+        env:
+          PROJECT: ${{ matrix.project }}

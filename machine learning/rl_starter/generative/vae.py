@@ -10,6 +10,7 @@ Features:
 
 Usage:
     python vae.py --epochs 30 --device auto
+    python vae.py --smoke
 """
 
 from __future__ import annotations
@@ -139,13 +140,13 @@ def save_reconstructions(model, loader, device) -> None:
     images = images[:10].to(device)
     recon, _, _ = model(images)
     fig, axes = plt.subplots(2, 10, figsize=(14, 3))
-    for i in range(10):
+    for ax in axes.flat:
+        ax.axis("off")
+    for i in range(len(images)):
         axes[0, i].imshow(images[i].cpu().squeeze(), cmap="gray")
-        axes[0, i].axis("off")
         axes[1, i].imshow(recon[i].cpu().squeeze(), cmap="gray")
-        axes[1, i].axis("off")
-    axes[0, 0].set_ylabel("Original", fontsize=10)
-    axes[1, 0].set_ylabel("Reconstructed", fontsize=10)
+    axes[0, 0].set_title("Original", fontsize=10)
+    axes[1, 0].set_title("Reconstructed", fontsize=10)
     fig.suptitle("VAE Reconstructions")
     fig.tight_layout()
     fig.savefig(OUTPUT_DIR / "vae_reconstructions.png", dpi=150)
@@ -167,7 +168,8 @@ def save_latent_grid(model, device) -> None:
         for xi in grid_x:
             z = torch.zeros(1, model.latent_dim, device=device)
             z[0, 0] = xi
-            z[0, 1] = yi
+            if model.latent_dim > 1:
+                z[0, 1] = yi
             img = model.decoder(z).cpu().squeeze()
             row.append(img)
         canvas.append(torch.cat(row, dim=1))
@@ -199,7 +201,8 @@ def save_latent_tsne(model, loader, device) -> None:
     Y = np.concatenate(all_y)[:5000]
 
     print("  Computing t-SNE ...")
-    tsne = TSNE(n_components=2, perplexity=30, random_state=42)
+    init = "pca" if Z.shape[1] > 1 else "random"  # PCA cannot make 2 dimensions out of 1
+    tsne = TSNE(n_components=2, perplexity=30, init=init, random_state=42)
     coords = tsne.fit_transform(Z)
 
     fig, ax = plt.subplots(figsize=(10, 8))
@@ -214,22 +217,33 @@ def save_latent_tsne(model, loader, device) -> None:
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="VAE on MNIST")
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--latent-dim", type=int, default=LATENT_DIM)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small made-up data, one or two epochs, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device = 1, 32, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
     transform = transforms.Compose([transforms.ToTensor()])
-    train_ds = datasets.MNIST("data", train=True, download=True, transform=transform)
-    test_ds = datasets.MNIST("data", train=False, download=True, transform=transform)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    if args.smoke:
+        train_ds = datasets.FakeData(128, (1, 28, 28), 10, transform)
+        test_ds = datasets.FakeData(64, (1, 28, 28), 10, transform)
+    else:
+        train_ds = datasets.MNIST("data", train=True, download=True, transform=transform)
+        test_ds = datasets.MNIST("data", train=False, download=True, transform=transform)
+    loader_kwargs = {"num_workers": 0 if args.smoke else 2, "pin_memory": device.type == "cuda"}
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, **loader_kwargs)
+    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, **loader_kwargs)
 
     model = VAE(args.latent_dim).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)

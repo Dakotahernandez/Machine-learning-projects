@@ -22,31 +22,11 @@ from datetime import datetime
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, TextStreamer
+from transformers import TextStreamer
+
+from gemma_utils import load_model
 
 OUTPUT_DIR = Path("outputs")
-
-
-def load_model(model_name: str, quantize: str | None):
-    print(f"Loading {model_name} ...")
-    kwargs: dict = {"device_map": "auto", "torch_dtype": torch.float16}
-
-    if quantize == "int8":
-        from transformers import BitsAndBytesConfig
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-        kwargs.pop("torch_dtype", None)
-    elif quantize == "int4":
-        from transformers import BitsAndBytesConfig
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-        kwargs.pop("torch_dtype", None)
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    return model, tokenizer
 
 
 def format_chat(messages: list[dict], tokenizer) -> str:
@@ -72,15 +52,13 @@ def generate_response(
     max_tokens: int, temperature: float, top_p: float, stream: bool,
 ) -> str:
     prompt = format_chat(messages, tokenizer)
-    inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
+    # the chat template already starts with the BOS token, so do not add a second one
+    has_bos = bool(tokenizer.bos_token) and prompt.startswith(tokenizer.bos_token)
+    inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=not has_bos).to(model.device)
 
-    gen_kwargs = dict(
-        max_new_tokens=max_tokens,
-        temperature=temperature,
-        top_p=top_p,
-        do_sample=temperature > 0,
-        repetition_penalty=1.15,
-    )
+    gen_kwargs = dict(max_new_tokens=max_tokens, do_sample=temperature > 0, repetition_penalty=1.15)
+    if temperature > 0:
+        gen_kwargs.update(temperature=temperature, top_p=top_p)
 
     if stream:
         streamer = TextStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
@@ -113,8 +91,7 @@ def main() -> None:
     parser.add_argument("--no-stream", action="store_true")
     args = parser.parse_args()
 
-    quant = args.quantize if args.quantize != "none" else None
-    model, tokenizer = load_model(args.model, quant)
+    model, tokenizer = load_model(args.model, args.quantize)
 
     messages: list[dict] = []
     if args.system:
@@ -159,7 +136,8 @@ def main() -> None:
 
         messages.append({"role": "model", "content": response})
 
-    save_conversation(messages, args.model)
+    if messages:
+        save_conversation(messages, args.model)
     print("Done ✓")
 
 

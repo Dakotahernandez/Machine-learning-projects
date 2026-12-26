@@ -110,6 +110,7 @@
           <div>State: <span id="state">idle</span></div>
           <div>Command: <span id="cmd">-</span></div>
         </div>
+        <div id="run-error" class="banner err hidden" role="alert"></div>
         <div id="done-banner" class="banner hidden"></div>
       </section>
 
@@ -121,7 +122,7 @@
       <section class="card note">
         <h3>Notes</h3>
         <ul>
-          <li>Pong requires Atari extras and ROMs. Install with: gymnasium[atari]==0.29.1 and autorom.</li>
+          <li>Pong needs the Atari extras. Install with: pip install -r requirements-atari.txt</li>
           <li>Eval renders the game; rendering is slower and CPU-bound.</li>
         </ul>
       </section>

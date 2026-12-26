@@ -6,10 +6,11 @@ Features:
   - Progressive unfreezing: head-only → full fine-tune
   - Grad-CAM attention visualisation
   - Mixed precision with AMP
-  - Works with CIFAR-100, Flowers102, Food101, or custom folder datasets
+  - Works with CIFAR-100 and Flowers102
 
 Usage:
     python transfer_learning.py --model resnet18 --dataset cifar100 --epochs 20 --device auto
+    python transfer_learning.py --smoke
 """
 
 from __future__ import annotations
@@ -41,9 +42,9 @@ MODEL_REGISTRY: dict[str, tuple] = {
 }
 
 
-def build_model(name: str, num_classes: int) -> tuple[nn.Module, str]:
+def build_model(name: str, num_classes: int, pretrained: bool = True) -> tuple[nn.Module, str]:
     factory, weights, head_name, in_features = MODEL_REGISTRY[name]
-    model = factory(weights=weights)
+    model = factory(weights=weights if pretrained else None)
 
     # freeze backbone
     for param in model.parameters():
@@ -75,7 +76,7 @@ DATASET_REGISTRY = {
 }
 
 
-def get_dataloaders(name: str, batch_size: int):
+def get_dataloaders(name: str, batch_size: int, device: torch.device, smoke: bool = False):
     if name == "cifar100":
         train_tf = transforms.Compose([
             transforms.Resize(224),
@@ -89,8 +90,9 @@ def get_dataloaders(name: str, batch_size: int):
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
         ])
-        train_ds = datasets.CIFAR100("data", train=True, download=True, transform=train_tf)
-        test_ds = datasets.CIFAR100("data", train=False, download=True, transform=test_tf)
+        if not smoke:
+            train_ds = datasets.CIFAR100("data", train=True, download=True, transform=train_tf)
+            test_ds = datasets.CIFAR100("data", train=False, download=True, transform=test_tf)
     elif name == "flowers102":
         train_tf = transforms.Compose([
             transforms.Resize(256),
@@ -105,13 +107,20 @@ def get_dataloaders(name: str, batch_size: int):
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
         ])
-        train_ds = datasets.Flowers102("data", split="train", download=True, transform=train_tf)
-        test_ds = datasets.Flowers102("data", split="test", download=True, transform=test_tf)
+        if not smoke:
+            train_ds = datasets.Flowers102("data", split="train", download=True, transform=train_tf)
+            test_ds = datasets.Flowers102("data", split="test", download=True, transform=test_tf)
     else:
         raise ValueError(f"Unknown dataset: {name}")
 
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=2, pin_memory=True)
-    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    if smoke:
+        num_classes = DATASET_REGISTRY[name][1]
+        train_ds = datasets.FakeData(16, (3, 32, 32), num_classes, train_tf)
+        test_ds = datasets.FakeData(8, (3, 32, 32), num_classes, test_tf)
+
+    loader_kwargs = {"num_workers": 0 if smoke else 2, "pin_memory": device.type == "cuda"}
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, **loader_kwargs)
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, **loader_kwargs)
     return train_loader, test_loader
 
 
@@ -174,17 +183,17 @@ def save_gradcam(model, loader, device, tag: str) -> None:
     std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 
     fig, axes = plt.subplots(2, 8, figsize=(20, 5))
-    for i in range(8):
+    for ax in axes.flat:
+        ax.axis("off")
+    for i in range(len(images)):
         img = images[i].unsqueeze(0)
         cam = gcam.generate(img)
         img_np = (images[i].cpu() * std + mean).permute(1, 2, 0).clamp(0, 1).numpy()
         axes[0, i].imshow(img_np)
-        axes[0, i].axis("off")
         axes[1, i].imshow(img_np)
         axes[1, i].imshow(cam, cmap="jet", alpha=0.4)
-        axes[1, i].axis("off")
-    axes[0, 0].set_ylabel("Original", fontsize=10)
-    axes[1, 0].set_ylabel("Grad-CAM", fontsize=10)
+    axes[0, 0].set_title("Original", fontsize=10)
+    axes[1, 0].set_title("Grad-CAM", fontsize=10)
     fig.suptitle("Grad-CAM Attention Maps")
     fig.tight_layout()
     fig.savefig(OUTPUT_DIR / f"{tag}_gradcam.png", dpi=150)
@@ -232,6 +241,7 @@ def evaluate(model, loader, device):
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="Transfer Learning")
     parser.add_argument("--model", choices=list(MODEL_REGISTRY.keys()), default="resnet18")
     parser.add_argument("--dataset", choices=list(DATASET_REGISTRY.keys()), default="cifar100")
@@ -241,7 +251,12 @@ def main() -> None:
     parser.add_argument("--finetune-lr", type=float, default=1e-4)
     parser.add_argument("--unfreeze-epoch", type=int, default=5, help="Epoch to unfreeze backbone")
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small made-up data, one or two epochs, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.unfreeze_epoch, args.batch_size, args.device = 2, 1, 8, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     ds_class, num_classes, _ = DATASET_REGISTRY[args.dataset]
@@ -250,37 +265,43 @@ def main() -> None:
     print(f"Device: {device}")
     print(f"Model: {args.model} | Dataset: {args.dataset} ({num_classes} classes)")
 
-    model, head_name = build_model(args.model, num_classes)
+    model, head_name = build_model(args.model, num_classes, pretrained=not args.smoke)
     model = model.to(device)
 
-    train_loader, test_loader = get_dataloaders(args.dataset, args.batch_size)
+    train_loader, test_loader = get_dataloaders(args.dataset, args.batch_size, device, args.smoke)
 
     # phase 1: train head only
     trainable = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.Adam(trainable, lr=args.lr)
-    scaler = torch.GradScaler()
+    scaler = torch.GradScaler(device.type, enabled=device.type == "cuda")
 
     history = {"train_acc": [], "test_acc": []}
 
-    print(f"\n--- Phase 1: Head only (epochs 1-{args.unfreeze_epoch}) ---")
-    for epoch in tqdm(range(1, args.unfreeze_epoch + 1), desc="Head"):
+    # never train the head for longer than the whole run was asked to last
+    head_epochs = min(args.unfreeze_epoch, args.epochs)
+    best_acc = 0.0
+
+    print(f"\n--- Phase 1: Head only (epochs 1-{head_epochs}) ---")
+    for epoch in tqdm(range(1, head_epochs + 1), desc="Head"):
         tl, ta = train_epoch(model, train_loader, optimizer, scaler, device)
         test_acc = evaluate(model, test_loader, device)
         history["train_acc"].append(ta)
         history["test_acc"].append(test_acc)
+        if test_acc > best_acc:
+            best_acc = test_acc
+            torch.save(model.state_dict(), OUTPUT_DIR / f"{tag}_best.pt")
         print(f"  Epoch {epoch}  loss={tl:.4f}  train={ta:.4f}  test={test_acc:.4f}")
 
     # phase 2: unfreeze + fine-tune
-    print(f"\n--- Phase 2: Full fine-tune (epochs {args.unfreeze_epoch + 1}-{args.epochs}) ---")
+    if args.epochs > head_epochs:
+        print(f"\n--- Phase 2: Full fine-tune (epochs {head_epochs + 1}-{args.epochs}) ---")
     unfreeze_all(model)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.finetune_lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=(args.epochs - args.unfreeze_epoch) * len(train_loader)
+        optimizer, T_max=max(1, (args.epochs - head_epochs) * len(train_loader))
     )
 
-    best_acc = max(history["test_acc"]) if history["test_acc"] else 0
-
-    for epoch in tqdm(range(args.unfreeze_epoch + 1, args.epochs + 1), desc="Fine-tune"):
+    for epoch in tqdm(range(head_epochs + 1, args.epochs + 1), desc="Fine-tune"):
         model.train()
         total_loss, correct, total = 0.0, 0, 0
         for images, labels in train_loader:
@@ -304,7 +325,7 @@ def main() -> None:
             best_acc = test_acc
             OUTPUT_DIR.mkdir(exist_ok=True)
             torch.save(model.state_dict(), OUTPUT_DIR / f"{tag}_best.pt")
-        if epoch % 5 == 0 or epoch == args.unfreeze_epoch + 1:
+        if epoch % 5 == 0 or epoch == head_epochs + 1:
             print(f"  Epoch {epoch}  loss={total_loss / total:.4f}  train={ta:.4f}  test={test_acc:.4f}  best={best_acc:.4f}")
 
     # plots
@@ -312,7 +333,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.plot(range(1, len(history["train_acc"]) + 1), history["train_acc"], label="Train")
     ax.plot(range(1, len(history["test_acc"]) + 1), history["test_acc"], label="Test")
-    ax.axvline(args.unfreeze_epoch, color="gray", linestyle="--", alpha=0.5, label="Unfreeze")
+    ax.axvline(head_epochs, color="gray", linestyle="--", alpha=0.5, label="Unfreeze")
     ax.set_xlabel("Epoch"); ax.set_ylabel("Accuracy"); ax.legend()
     ax.set_title(f"{args.model} on {args.dataset}")
     fig.tight_layout()

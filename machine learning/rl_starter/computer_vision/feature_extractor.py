@@ -6,6 +6,7 @@ then clusters them with KMeans and visualises with UMAP.
 
 Usage:
     python feature_extractor.py --dataset cifar100 --n-clusters 20
+    python feature_extractor.py --smoke
 """
 
 from __future__ import annotations
@@ -33,20 +34,15 @@ def get_device(requested: str) -> torch.device:
     return torch.device(requested)
 
 
-def build_extractor(model_name: str = "resnet18") -> tuple[nn.Module, int]:
+def build_extractor(model_name: str = "resnet18", pretrained: bool = True) -> tuple[nn.Module, int]:
     """Build a feature extractor by removing the classification head."""
-    if model_name == "resnet18":
-        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-        dim = 512
-        model.fc = nn.Identity()
-    elif model_name == "resnet50":
-        model = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
+    if model_name == "resnet50":
+        model = models.resnet50(weights=models.ResNet50_Weights.DEFAULT if pretrained else None)
         dim = 2048
-        model.fc = nn.Identity()
     else:
-        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
+        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT if pretrained else None)
         dim = 512
-        model.fc = nn.Identity()
+    model.fc = nn.Identity()
     model.eval()
     for p in model.parameters():
         p.requires_grad = False
@@ -100,17 +96,24 @@ def save_umap(features: np.ndarray, labels: np.ndarray, cluster_labels: np.ndarr
 def find_nearest(features: np.ndarray, query_idx: int, top_k: int = 5) -> list[int]:
     query = features[query_idx]
     dists = np.linalg.norm(features - query, axis=1)
-    return np.argsort(dists)[1 : top_k + 1].tolist()
+    ranked = np.argsort(dists)
+    return ranked[ranked != query_idx][:top_k].tolist()
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="Feature Extraction + Clustering")
     parser.add_argument("--dataset", choices=["cifar100"], default="cifar100")
     parser.add_argument("--model", choices=["resnet18", "resnet50"], default="resnet18")
     parser.add_argument("--n-clusters", type=int, default=20)
     parser.add_argument("--max-samples", type=int, default=5000)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small made-up data, one or two epochs, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.max_samples, args.n_clusters, args.device = 48, 4, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     tag = f"features_{args.model}_{args.dataset}"
@@ -121,13 +124,18 @@ def main() -> None:
         transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
     ])
 
-    if args.dataset == "cifar100":
+    if args.smoke:
+        ds = datasets.FakeData(48, (3, 32, 32), 10, test_tf)
+    elif args.dataset == "cifar100":
         ds = datasets.CIFAR100("data", train=False, download=True, transform=test_tf)
     else:
         raise ValueError(f"Unknown dataset: {args.dataset}")
 
-    loader = DataLoader(ds, batch_size=64, shuffle=False, num_workers=2, pin_memory=True)
-    model, feat_dim = build_extractor(args.model)
+    loader = DataLoader(
+        ds, batch_size=64, shuffle=False,
+        num_workers=0 if args.smoke else 2, pin_memory=device.type == "cuda",
+    )
+    model, feat_dim = build_extractor(args.model, pretrained=not args.smoke)
     model = model.to(device)
 
     print(f"Extracting {args.model} features (dim={feat_dim}) ...")
@@ -147,10 +155,10 @@ def main() -> None:
 
     # nearest neighbours demo
     print("\nNearest-Neighbour Retrieval (sample):")
-    for qi in [0, 100, 500]:
+    for qi in [q for q in (0, 100, 500) if q < len(features)]:
         neighbours = find_nearest(features, qi, top_k=5)
         true_label = labels[qi]
-        neighbour_labels = [labels[n] for n in neighbours]
+        neighbour_labels = [int(labels[n]) for n in neighbours]
         print(f"  Query {qi} (class {true_label}) → neighbours: {neighbour_labels}")
 
     save_umap(features, labels, cluster_labels, tag)

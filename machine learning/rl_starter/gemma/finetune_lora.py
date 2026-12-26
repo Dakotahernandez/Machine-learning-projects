@@ -14,7 +14,7 @@ Features:
   - Training loss curve
 
 Usage:
-    python finetune_lora.py --epochs 3 --device auto
+    python finetune_lora.py --epochs 3
     python finetune_lora.py --dataset data/my_data.jsonl --epochs 5 --lr 2e-4
 """
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import matplotlib
@@ -32,12 +33,13 @@ from datasets import Dataset
 from peft import LoraConfig, get_peft_model, TaskType
 from transformers import (
     AutoModelForCausalLM,
-    AutoTokenizer,
     BitsAndBytesConfig,
     TrainingArguments,
     Trainer,
     DataCollatorForLanguageModeling,
 )
+
+from gemma_utils import load_tokenizer, pick_dtype
 
 OUTPUT_DIR = Path("outputs")
 
@@ -71,15 +73,54 @@ def load_dataset(path: str | None) -> Dataset:
     return Dataset.from_list(records)
 
 
-def format_example(example: dict, tokenizer) -> dict:
+def format_example(example: dict, tokenizer, max_length: int = 512) -> dict:
     """Format instruction/response pair for causal LM training."""
     text = (
         f"<start_of_turn>user\n{example['instruction']}<end_of_turn>\n"
         f"<start_of_turn>model\n{example['response']}<end_of_turn>"
     )
-    tokens = tokenizer(text, truncation=True, max_length=512, padding=False)
-    tokens["labels"] = tokens["input_ids"].copy()
-    return tokens
+    # no "labels" here: the collator pads the batch and builds them, and cannot pad ragged ones
+    return dict(tokenizer(text, truncation=True, max_length=max_length, padding=False))
+
+
+def add_lora(model, r: int, alpha: int):
+    model.config.use_cache = False  # not compatible with gradient checkpointing
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    # the base model is frozen, so its embeddings must pass gradients on to the adapters
+    model.enable_input_require_grads()
+    return get_peft_model(model, LoraConfig(
+        task_type=TaskType.CAUSAL_LM,
+        r=r,
+        lora_alpha=alpha,
+        lora_dropout=0.05,
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+        bias="none",
+    ))
+
+
+def build_trainer(model, tokenizer, train_dataset, output_dir: Path, epochs: int, batch_size: int, lr: float) -> Trainer:
+    accumulation = 4
+    steps = math.ceil(len(train_dataset) / (batch_size * accumulation)) * epochs
+    dtype = pick_dtype()
+    return Trainer(
+        model=model,
+        args=TrainingArguments(
+            output_dir=str(output_dir),
+            num_train_epochs=epochs,
+            per_device_train_batch_size=batch_size,
+            gradient_accumulation_steps=accumulation,
+            learning_rate=lr,
+            bf16=dtype == torch.bfloat16,
+            fp16=dtype == torch.float16 and torch.cuda.is_available(),
+            logging_steps=1,
+            save_strategy="epoch",
+            warmup_steps=math.ceil(steps * 0.1),
+            lr_scheduler_type="cosine",
+            report_to="none",
+        ),
+        train_dataset=train_dataset,
+        data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False),
+    )
 
 
 def main() -> None:
@@ -95,72 +136,41 @@ def main() -> None:
     parser.add_argument("--save-merged", action="store_true", help="Save full merged model (large)")
     args = parser.parse_args()
 
+    if not torch.cuda.is_available():
+        raise SystemExit("LoRA fine-tuning loads Gemma in 4-bit and needs an NVIDIA GPU with CUDA.")
+
     print(f"Loading {args.model} in 4-bit ...")
     bnb_config = BitsAndBytesConfig(
         load_in_4bit=True,
-        bnb_4bit_compute_dtype=torch.float16,
+        bnb_4bit_compute_dtype=pick_dtype(),
         bnb_4bit_quant_type="nf4",
         bnb_4bit_use_double_quant=True,
     )
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
+    tokenizer = load_tokenizer(args.model)
 
     model = AutoModelForCausalLM.from_pretrained(
         args.model,
         quantization_config=bnb_config,
         device_map="auto",
     )
-    model.gradient_checkpointing_enable()
 
-    # LoRA config
-    lora_config = LoraConfig(
-        task_type=TaskType.CAUSAL_LM,
-        r=args.lora_r,
-        lora_alpha=args.lora_alpha,
-        lora_dropout=0.05,
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-        bias="none",
-    )
-
-    model = get_peft_model(model, lora_config)
+    model = add_lora(model, args.lora_r, args.lora_alpha)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
     print(f"Trainable: {trainable:,} / {total:,} ({100 * trainable / total:.2f}%)")
 
     # data
     dataset = load_dataset(args.dataset)
-    tokenized = dataset.map(lambda ex: format_example(ex, tokenizer), remove_columns=dataset.column_names)
+    tokenized = dataset.map(lambda ex: format_example(ex, tokenizer, args.max_length), remove_columns=dataset.column_names)
     print(f"Training examples: {len(tokenized)}")
 
     # training
     output_path = OUTPUT_DIR / "gemma_lora"
-    training_args = TrainingArguments(
-        output_dir=str(output_path),
-        num_train_epochs=args.epochs,
-        per_device_train_batch_size=args.batch_size,
-        gradient_accumulation_steps=4,
-        learning_rate=args.lr,
-        fp16=True,
-        logging_steps=1,
-        save_strategy="epoch",
-        warmup_ratio=0.1,
-        lr_scheduler_type="cosine",
-        report_to="none",
-    )
-
-    collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
-
-    trainer = Trainer(
-        model=model,
-        args=training_args,
-        train_dataset=tokenized,
-        data_collator=collator,
-    )
+    trainer = build_trainer(model, tokenizer, tokenized, output_path, args.epochs, args.batch_size, args.lr)
 
     print(f"\nTraining for {args.epochs} epochs ...\n")
-    result = trainer.train()
+    trainer.train()
 
     # save
     OUTPUT_DIR.mkdir(exist_ok=True)
@@ -194,6 +204,7 @@ def main() -> None:
     # quick test
     print("\n--- Quick test after fine-tuning ---")
     model.eval()
+    model.config.use_cache = True
     test_prompt = "<start_of_turn>user\nWhat is a loss function?<end_of_turn>\n<start_of_turn>model\n"
     inputs = tokenizer(test_prompt, return_tensors="pt").to(model.device)
     with torch.no_grad():

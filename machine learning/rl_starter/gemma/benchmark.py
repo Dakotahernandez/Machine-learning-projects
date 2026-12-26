@@ -6,7 +6,7 @@ modes (FP16, INT8, INT4) and sequence lengths.
 
 Features:
   - Tokens/second measurement (generation throughput)
-  - Time-to-first-token (TTFT) latency
+  - Average milliseconds per generated token
   - Peak GPU memory tracking
   - Sweep across multiple sequence lengths
   - Comparison of FP16 vs INT8 vs INT4 quantisation
@@ -29,26 +29,13 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from transformers import AutoModelForCausalLM
+
+from gemma_utils import load_tokenizer, model_kwargs
 
 OUTPUT_DIR = Path("outputs")
-
-
-def load_model(model_name: str, quant: str, device: str):
-    kwargs = {"device_map": device}
-    if quant == "int8":
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-    elif quant == "int4":
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-    else:
-        kwargs["torch_dtype"] = torch.float16
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    return model
 
 
 def get_gpu_memory_mb() -> float:
@@ -75,7 +62,7 @@ def benchmark_single(
     inputs = tokenizer(dummy_text, return_tensors="pt", truncation=True, max_length=prompt_length).to(device)
     actual_prompt_len = inputs["input_ids"].shape[1]
 
-    ttfts = []
+    ms_per_token = []
     throughputs = []
     total_tokens_generated = []
 
@@ -94,13 +81,13 @@ def benchmark_single(
         elapsed = end - start
         total_tokens_generated.append(generated)
         throughputs.append(generated / elapsed if elapsed > 0 else 0)
-        ttfts.append(elapsed / generated * 1000 if generated > 0 else 0)  # approx ms/token
+        ms_per_token.append(elapsed / generated * 1000 if generated > 0 else 0)  # approx ms/token
 
     return {
         "prompt_tokens": actual_prompt_len,
         "generated_tokens": int(np.mean(total_tokens_generated)),
         "tokens_per_second": float(np.mean(throughputs)),
-        "ms_per_token": float(np.mean(ttfts)),
+        "ms_per_token": float(np.mean(ms_per_token)),
         "peak_memory_mb": get_gpu_memory_mb(),
     }
 
@@ -165,13 +152,9 @@ def plot_results(results: list[dict], save_path: Path) -> None:
 
 
 def main() -> None:
-    # import numpy here for averaging
-    global np
-    import numpy as np
-
     parser = argparse.ArgumentParser(description="Gemma Benchmark")
     parser.add_argument("--model", type=str, default="google/gemma-2-2b-it")
-    parser.add_argument("--quants", nargs="+", default=["fp16", "int8", "int4"])
+    parser.add_argument("--quants", nargs="+", choices=["fp16", "int8", "int4"], default=["fp16", "int8", "int4"])
     parser.add_argument("--prompt-lengths", nargs="+", type=int, default=[32, 128, 512])
     parser.add_argument("--gen-tokens", type=int, default=64)
     parser.add_argument("--num-runs", type=int, default=3)
@@ -180,9 +163,7 @@ def main() -> None:
 
     OUTPUT_DIR.mkdir(exist_ok=True)
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
+    tokenizer = load_tokenizer(args.model)
 
     all_results = []
 
@@ -191,7 +172,8 @@ def main() -> None:
         print(f"Loading model: {args.model} ({quant})")
         print(f"{'='*50}")
 
-        model = load_model(args.model, quant, args.device)
+        # "fp16" means float16 here, whatever the other scripts would pick
+        model = AutoModelForCausalLM.from_pretrained(args.model, **model_kwargs(quant, args.device, torch.float16))
         device_str = args.device if args.device != "auto" else str(model.device)
 
         print("Warming up ...")
