@@ -6,7 +6,7 @@ Eight small machine learning projects in Python, from scikit-learn pipelines to 
 
 Everything lives in [`machine learning/rl_starter`](machine%20learning/rl_starter).
 
-| Project | What it does | First real run downloads | GPU |
+| Project | What it does | First real run downloads (approx.) | GPU |
 |---|---|---|---|
 | [Supervised learning](machine%20learning/rl_starter/supervised_learning) | Compares seven classic models on built-in data or your own CSV, tunes the best one, plus stacking and voting | nothing | not used |
 | [Deep learning](machine%20learning/rl_starter/deep_learning) | MNIST CNN, CIFAR-10 ResNet, Fashion-MNIST autoencoder | MNIST, CIFAR-10 (170 MB), Fashion-MNIST | useful for CIFAR-10 |

@@ -78,15 +78,31 @@ jobs:
           PROJECT: ${{ matrix.project }}
 
 
-  # temporary: does an existing install with the old pins keep working?
-  old_pins:
+  # temporary, one time only: the real commands with their real downloads
+  real:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { p: deep_learning, c: "deep_learning/mnist_cnn.py --epochs 5" }
+          - { p: deep_learning, c: "deep_learning/fashion_autoencoder.py --epochs 2" }
+          - { p: nlp, c: "nlp/text_classifier.py --epochs 2" }
+          - { p: nlp, c: "nlp/sentiment_lstm.py --epochs 1" }
+          - { p: nlp, c: "nlp/word_embeddings.py --epochs 1" }
+          - { p: computer_vision, c: "computer_vision/feature_extractor.py --max-samples 600" }
+          - { p: generative, c: "generative/vae.py --epochs 2" }
+          - { p: time_series, c: "time_series/lstm_forecaster.py" }
+          - { p: time_series, c: "time_series/transformer_forecaster.py" }
+          - { p: time_series, c: "time_series/classical_forecast.py" }
+          - { p: supervised_learning, c: "supervised_learning/ensemble_stacking.py --dataset wine" }
+          - { p: reinforcement_learning, c: "reinforcement_learning/scripts/train_lunarlander_ppo.py --timesteps 100000" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install pytest "gymnasium[classic-control,box2d]==0.29.1" stable-baselines3==2.3.2 tensorboard==2.15.2
-      - run: pytest tests/test_reinforcement_learning.py
+      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r ${{ matrix.p }}/requirements.txt
+      - run: python -W ignore ${{ matrix.c }} 2>/dev/null
