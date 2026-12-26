@@ -10,7 +10,7 @@ Everything lives in [`machine learning/rl_starter`](machine%20learning/rl_starte
 |---|---|---|---|
 | [Supervised learning](machine%20learning/rl_starter/supervised_learning) | Compares seven classic models on built-in data or your own CSV, tunes the best one, plus stacking and voting | nothing | not used |
 | [Deep learning](machine%20learning/rl_starter/deep_learning) | MNIST CNN, CIFAR-10 ResNet, Fashion-MNIST autoencoder | MNIST, CIFAR-10 (170 MB), Fashion-MNIST | useful for CIFAR-10 |
-| [NLP](machine%20learning/rl_starter/nlp) | IMDB sentiment LSTM, AG News TextCNN, Word2Vec from scratch | IMDB (80 MB), AG News (30 MB), one Gutenberg book | useful for the LSTM |
+| [NLP](machine%20learning/rl_starter/nlp) | IMDB sentiment LSTM, AG News TextCNN, Word2Vec from scratch | IMDB (80 MB), AG News (30 MB), one Gutenberg book | recommended for the LSTM, an epoch took over 13 minutes on a 4-core CPU |
 | [Computer vision](machine%20learning/rl_starter/computer_vision) | Fine-tunes pretrained CNNs with Grad-CAM, clusters images by deep features | CIFAR-100 (170 MB) or Flowers102 (350 MB), ImageNet weights | recommended |
 | [Generative models](machine%20learning/rl_starter/generative) | DCGAN and a variational autoencoder | MNIST, or CelebA by hand | recommended for DCGAN |
 | [Time series](machine%20learning/rl_starter/time_series) | LSTM, Transformer, ARIMA and Holt-Winters forecasts | nothing, it makes its own data | not needed |
