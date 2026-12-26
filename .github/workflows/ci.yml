@@ -76,26 +76,3 @@ jobs:
       - run: pytest "tests/test_$PROJECT.py"
         env:
           PROJECT: ${{ matrix.project }}
-
-  # temporary, one time only
-  real:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { p: nlp, c: "nlp/sentiment_lstm.py --epochs 1", t: 200 }
-          - { p: reinforcement_learning, c: "reinforcement_learning/scripts/train_lunarlander_ppo.py --timesteps 500000 --n-envs 16", t: 600 }
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r ${{ matrix.p }}/requirements.txt
-      - run: PYTHONUNBUFFERED=1 timeout ${{ matrix.t }} python -W ignore ${{ matrix.c }} 2>/dev/null || echo "exit $?"
-      - if: matrix.p == 'reinforcement_learning'
-        run: |
-          python reinforcement_learning/scripts/eval_lunarlander_ppo.py --no-render --episodes 20
-          ls reinforcement_learning/models/*

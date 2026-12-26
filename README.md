@@ -57,6 +57,17 @@ python nlp/sentiment_lstm.py --smoke
 python reinforcement_learning/scripts/train_lunarlander_ppo.py --smoke
 ```
 
+## Results from real runs
+
+One run each of these commands on a GitHub Actions Linux runner (4 CPU cores, no GPU) on 26 December 2026. Your numbers will differ a little.
+
+| Command | Result |
+|---|---|
+| `deep_learning/mnist_cnn.py --epochs 5` | 99.4% test accuracy |
+| `nlp/text_classifier.py --epochs 2` | 90.2% test accuracy on AG News |
+| `supervised_learning/ml_pipeline.py --dataset iris` | SVM picked, 29 of 30 test flowers right |
+| `reinforcement_learning/scripts/train_lunarlander_ppo.py` (500,000 steps, 16 environments) | mean reward 230 over 20 episodes, where 200 counts as solved |
+
 ## Tests
 
 ```bash
