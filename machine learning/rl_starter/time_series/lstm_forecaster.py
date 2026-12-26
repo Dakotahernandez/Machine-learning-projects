@@ -197,7 +197,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
-    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small made-up data, one or two epochs, CPU, no download")
     args = parser.parse_args()
     if args.smoke:
         args.epochs, args.device = 1, "cpu"
@@ -215,8 +215,8 @@ def main() -> None:
         raw = generate_synthetic(400 if args.smoke else 2000)
 
     train_size = int(len(raw) * 0.8)
-    if train_size < args.window + args.horizon:
-        raise SystemExit(f"Series too short: {train_size} training steps for window {args.window} + horizon {args.horizon}")
+    if train_size < args.window + args.horizon or len(raw) - train_size < args.horizon:
+        raise SystemExit(f"Series of {len(raw)} steps is too short for window {args.window} and horizon {args.horizon}")
 
     # fit on the training part only, so the scaler never sees the test range
     scaler = MinMaxScaler()

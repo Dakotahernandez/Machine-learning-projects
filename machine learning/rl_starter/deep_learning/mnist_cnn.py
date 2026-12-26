@@ -149,7 +149,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
-    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small made-up data, one or two epochs, CPU, no download")
     args = parser.parse_args()
     if args.smoke:
         args.epochs, args.batch_size, args.device = 1, 32, "cpu"

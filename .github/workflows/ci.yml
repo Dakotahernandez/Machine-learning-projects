@@ -32,13 +32,14 @@ jobs:
       - run: pytest tests/test_ui_server.py
 
   smoke:
-    name: ${{ matrix.project }} (${{ matrix.os }})
+    name: ${{ matrix.project }} (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
+        python: ["3.12"]
         project:
           - supervised_learning
           - deep_learning
@@ -49,16 +50,20 @@ jobs:
           - reinforcement_learning
           - gemma
         include:
-          - { os: windows-latest, project: supervised_learning }
-          - { os: windows-latest, project: nlp }
-          - { os: windows-latest, project: reinforcement_learning }
-          - { os: macos-latest, project: deep_learning }
-          - { os: macos-latest, project: reinforcement_learning }
+          # the oldest and newest supported Python, then Windows and macOS
+          - { os: ubuntu-latest, python: "3.10", project: deep_learning }
+          - { os: ubuntu-latest, python: "3.10", project: time_series }
+          - { os: ubuntu-latest, python: "3.14", project: reinforcement_learning }
+          - { os: windows-latest, python: "3.12", project: supervised_learning }
+          - { os: windows-latest, python: "3.12", project: nlp }
+          - { os: windows-latest, python: "3.12", project: reinforcement_learning }
+          - { os: macos-latest, python: "3.12", project: deep_learning }
+          - { os: macos-latest, python: "3.12", project: reinforcement_learning }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: machine learning/rl_starter/${{ matrix.project }}/requirements*.txt
       - name: Install CPU build of PyTorch
@@ -68,35 +73,20 @@ jobs:
         run: pip install pytest $(for f in "$PROJECT"/requirements*.txt; do echo "-r $f"; done)
         env:
           PROJECT: ${{ matrix.project }}
-      - run: pytest -rP --durations=5 "tests/test_$PROJECT.py"
+      - run: pytest "tests/test_$PROJECT.py"
         env:
           PROJECT: ${{ matrix.project }}
 
-  # temporary: what main does today, removed before review
-  before:
+
+  # temporary: does an existing install with the old pins keep working?
+  old_pins:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: main
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r reinforcement_learning/requirements.txt && pip list | grep -iE "numpy|torch|gymnasium" || echo "BEFORE rl install failed"
-      - run: cd reinforcement_learning && python scripts/train_lunarlander_ppo.py --timesteps 1000 --n-envs 2 || echo "BEFORE rl train failed"
-      - run: pip install transformers peft datasets matplotlib accelerate
-      - run: |
-          cat > /tmp/probe.py <<'P'
-          import sys; sys.path.insert(0, "gemma")
-          from tokenizers import Tokenizer, models, pre_tokenizers
-          from transformers import PreTrainedTokenizerFast
-          import finetune_lora as f
-          raw = Tokenizer(models.WordLevel({"<pad>": 0, "<unk>": 1}, unk_token="<unk>")); raw.pre_tokenizer = pre_tokenizers.Whitespace()
-          tok = PreTrainedTokenizerFast(tokenizer_object=raw, pad_token="<pad>", unk_token="<unk>")
-          rows = [f.format_example(r, tok) for r in f.DEMO_DATA[:4]]
-          f.DataCollatorForLanguageModeling(tokenizer=tok, mlm=False)([dict(r) for r in rows])
-          print("BEFORE collator fine")
-          P
-          python /tmp/probe.py || echo "BEFORE collator failed"
+          python-version: "3.12"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install pytest "gymnasium[classic-control,box2d]==0.29.1" stable-baselines3==2.3.2 tensorboard==2.15.2
+      - run: pytest tests/test_reinforcement_learning.py

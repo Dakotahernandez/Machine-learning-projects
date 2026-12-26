@@ -108,7 +108,7 @@ def main() -> None:
     parser.add_argument("--n-clusters", type=int, default=20)
     parser.add_argument("--max-samples", type=int, default=5000)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
-    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small made-up data, one or two epochs, CPU, no download")
     args = parser.parse_args()
     if args.smoke:
         args.max_samples, args.n_clusters, args.device = 48, 4, "cpu"
