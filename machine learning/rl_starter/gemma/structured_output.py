@@ -7,7 +7,7 @@ user-defined schema, with validation and retry.
 Features:
   - Predefined schemas (person, product, event, recipe)
   - Custom schema from JSON file
-  - JSON extraction with regex fallback
+  - JSON extraction from replies that wrap the object in prose or code fences
   - Automatic retry on validation failure (up to 3 attempts)
   - Temperature annealing across retries for reliability
   - Batch extraction from multiple inputs
@@ -23,11 +23,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+from gemma_utils import load_model
 
 OUTPUT_DIR = Path("outputs")
 
@@ -69,51 +69,27 @@ DEMO_INPUTS = {
 }
 
 
-def load_model(model_name: str, quant: str, device: str):
-    kwargs = {"device_map": device}
-    if quant == "int8":
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-    elif quant == "int4":
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-    else:
-        kwargs["torch_dtype"] = torch.float16
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    return model, tokenizer
-
-
 def extract_json(text: str) -> dict | None:
-    """Try to extract a JSON object from generated text."""
-    # try direct parse
-    try:
-        return json.loads(text.strip())
-    except json.JSONDecodeError:
-        pass
-
-    # find JSON block in markdown
-    md_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if md_match:
+    """Return the first complete JSON object in the text, ignoring prose or code fences around it."""
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
         try:
-            return json.loads(md_match.group(1))
+            data, _ = decoder.raw_decode(text, start)
+            return data
         except json.JSONDecodeError:
-            pass
-
-    # find first {...}
-    brace_match = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", text, re.DOTALL)
-    if brace_match:
-        try:
-            return json.loads(brace_match.group(0))
-        except json.JSONDecodeError:
-            pass
-
+            start = text.find("{", start + 1)
     return None
+
+
+def build_prompt(text: str, schema: dict) -> str:
+    return (
+        f"<start_of_turn>user\n"
+        f"Extract structured information from the text below.\n"
+        f"Output ONLY valid JSON matching this schema:\n{json.dumps(schema, indent=2)}\n\n"
+        f"Text: {text}<end_of_turn>\n"
+        f"<start_of_turn>model\n"
+    )
 
 
 def validate_schema(data: dict, schema: dict) -> tuple[bool, list[str]]:
@@ -132,18 +108,10 @@ def generate_structured(
     max_tokens: int = 512,
     max_retries: int = 3,
 ) -> tuple[dict | None, str]:
-    schema_str = json.dumps(schema, indent=2)
+    prompt = build_prompt(text, schema)
 
     for attempt in range(max_retries):
         temp = max(0.1, 0.5 - attempt * 0.15)  # anneal temperature
-
-        prompt = (
-            f"<start_of_turn>user\n"
-            f"Extract structured information from the text below.\n"
-            f"Output ONLY valid JSON matching this schema:\n{schema_str}\n\n"
-            f"Text: {text}<end_of_turn>\n"
-            f"<start_of_turn>model\n"
-        )
 
         inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048).to(model.device)
         out = model.generate(
@@ -179,10 +147,10 @@ def main() -> None:
     parser.add_argument("--all-demos", action="store_true", help="Run all demo schemas")
     args = parser.parse_args()
 
-    model, tokenizer = load_model(args.model, args.quant, args.device)
-
     # schema
-    if args.schema_file and Path(args.schema_file).exists():
+    if args.schema_file:
+        if not Path(args.schema_file).is_file():
+            parser.error(f"--schema-file not found: {args.schema_file}")
         schema = json.loads(Path(args.schema_file).read_text(encoding="utf-8"))
         schema_name = Path(args.schema_file).stem
     else:
@@ -196,6 +164,8 @@ def main() -> None:
         if not args.input:
             print(f"No --input specified, using demo text for '{schema_name}'")
         tasks = [(schema_name, schema, text)]
+
+    model, tokenizer = load_model(args.model, args.quant, args.device)
 
     all_results = []
     for name, sch, txt in tasks:

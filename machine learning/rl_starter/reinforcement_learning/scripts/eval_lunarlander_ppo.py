@@ -5,42 +5,25 @@ import sys
 from pathlib import Path
 
 import gymnasium as gym
-import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT))
 
-from rl_utils.paths import ensure_dirs
-
-
-def pick_device(requested: str) -> str:
-    if requested == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    else:
-        device = requested
-    if device == "cuda":
-        if not torch.cuda.is_available():
-            print("CUDA not available. Falling back to CPU.")
-            return "cpu"
-        try:
-            arch_list = torch.cuda.get_arch_list()
-            major, minor = torch.cuda.get_device_capability()
-            sm = f"sm_{major}{minor}"
-            if arch_list and sm not in arch_list:
-                print(f"CUDA arch {sm} not supported by this PyTorch build. Falling back to CPU.")
-                return "cpu"
-        except Exception:
-            pass
-    return device
+from rl_utils.device import pick_device
+from rl_utils.envs import LUNAR_LANDER_ID
+from rl_utils.evaluation import default_vecnorm_path, run_episodes
+from rl_utils.paths import ensure_dirs, find_model
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate PPO on LunarLander-v2")
+    parser = argparse.ArgumentParser(description="Evaluate PPO on LunarLander")
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--model-path", type=str, default="models/lunarlander_ppo.zip")
-    parser.add_argument("--vecnorm-path", type=str, default="models/lunarlander_ppo_vecnormalize.pkl")
+    parser.add_argument("--vecnorm-path", type=str, default=None,
+                        help="VecNormalize statistics (default: the file saved next to the model, if any)")
+    parser.add_argument("--no-render", action="store_true", help="Print rewards only, without opening a window")
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     args = parser.parse_args()
 
@@ -48,29 +31,23 @@ def main() -> None:
     device = pick_device(args.device)
 
     def make_env():
-        return gym.make("LunarLander-v2", render_mode="human")
+        return gym.make(LUNAR_LANDER_ID, render_mode=None if args.no_render else "human")
 
     env = DummyVecEnv([make_env])
 
-    vecnorm_path = Path(args.vecnorm_path)
+    model_path = find_model(args.model_path)
+    vecnorm_path = Path(args.vecnorm_path) if args.vecnorm_path else default_vecnorm_path(model_path)
+    if args.vecnorm_path and not vecnorm_path.exists():
+        parser.error(f"--vecnorm-path not found: {vecnorm_path}")
     if vecnorm_path.exists():
+        print(f"Using observation statistics from {vecnorm_path}")
         env = VecNormalize.load(str(vecnorm_path), env)
         env.training = False
         env.norm_reward = False
 
-    model_path = Path(args.model_path)
-    if model_path.suffix == ".zip":
-        model_path = model_path.with_suffix("")
     model = PPO.load(str(model_path), env=env, device=device)
 
-    for _ in range(args.episodes):
-        obs = env.reset()
-        done = False
-        while not done:
-            action, _ = model.predict(obs, deterministic=True)
-            obs, _, dones, _ = env.step(action)
-            done = bool(dones[0])
-
+    run_episodes(model, env, args.episodes)
     env.close()
 
 

@@ -17,7 +17,8 @@ import time
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from gemma_utils import load_model
 
 OUTPUT_DIR = Path("outputs")
 
@@ -29,30 +30,6 @@ STRATEGIES = {
     "temperature_high": dict(do_sample=True, temperature=1.2, top_p=0.95),
     "beam_search": dict(do_sample=False, num_beams=4, early_stopping=True),
 }
-
-
-def load_model(model_name: str, quantize: str | None, device: str):
-    print(f"Loading {model_name} ...")
-    kwargs: dict = {"device_map": device, "torch_dtype": torch.float16}
-
-    if quantize == "int8":
-        from transformers import BitsAndBytesConfig
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-        kwargs.pop("torch_dtype", None)
-        kwargs["device_map"] = "auto"
-    elif quantize == "int4":
-        from transformers import BitsAndBytesConfig
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-        kwargs.pop("torch_dtype", None)
-        kwargs["device_map"] = "auto"
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    return model, tokenizer
 
 
 def generate(model, tokenizer, prompt: str, max_new_tokens: int, **gen_kwargs) -> tuple[str, float]:
@@ -81,9 +58,7 @@ def main() -> None:
     parser.add_argument("--device", type=str, default="auto")
     args = parser.parse_args()
 
-    quant = args.quantize if args.quantize != "none" else None
-    device = "auto" if args.device == "auto" else args.device
-    model, tokenizer = load_model(args.model, quant, device)
+    model, tokenizer = load_model(args.model, args.quantize, args.device)
 
     strategies = STRATEGIES if args.strategy == "all" else {args.strategy: STRATEGIES[args.strategy]}
 
@@ -93,7 +68,7 @@ def main() -> None:
     results = {}
     for name, kwargs in strategies.items():
         text, elapsed = generate(model, tokenizer, args.prompt, args.max_tokens, **kwargs)
-        tokens_generated = len(tokenizer.encode(text))
+        tokens_generated = len(tokenizer.encode(text, add_special_tokens=False))
         tps = tokens_generated / elapsed if elapsed > 0 else 0
         results[name] = {"text": text, "time": elapsed, "tokens": tokens_generated, "tps": tps}
 

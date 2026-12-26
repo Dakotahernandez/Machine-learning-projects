@@ -6,6 +6,7 @@ convolutional filters of different widths over word embeddings.
 
 Usage:
     python text_classifier.py --epochs 10 --device auto
+    python text_classifier.py --smoke
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -26,24 +26,24 @@ from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
+from data_utils import download, synthetic_texts
+
 OUTPUT_DIR = Path("outputs")
 AG_CLASSES = ["World", "Sports", "Business", "Sci/Tech"]
+FILTER_SIZES = (2, 3, 4, 5)
 
 
 def download_ag_news(data_dir: Path) -> tuple[list[str], list[int], list[str], list[int]]:
-    """Download AG News via torchtext or fallback CSV."""
+    """Download the AG News CSV files (about 30 MB) and read them."""
     import csv
-    import urllib.request
 
     ag_dir = data_dir / "ag_news"
-    ag_dir.mkdir(parents=True, exist_ok=True)
-
     base = "https://raw.githubusercontent.com/mhjabreel/CharCnn_Keras/master/data/ag_news_csv"
     for name in ["train.csv", "test.csv"]:
         dest = ag_dir / name
         if not dest.exists():
             print(f"Downloading {name} ...")
-            urllib.request.urlretrieve(f"{base}/{name}", dest)
+            download(f"{base}/{name}", dest)
 
     def read_csv(path):
         texts, labels = [], []
@@ -100,9 +100,11 @@ class TextDataset(Dataset):
         return torch.tensor(ids, dtype=torch.long), label
 
 
-def collate(batch):
+def collate(batch, min_len: int = max(FILTER_SIZES)):
     seqs, labels = zip(*batch)
     padded = pad_sequence(seqs, batch_first=True, padding_value=0)
+    if padded.size(1) < min_len:  # the widest filter cannot slide over a shorter sequence
+        padded = F.pad(padded, (0, min_len - padded.size(1)))
     return padded, torch.tensor(labels, dtype=torch.long)
 
 
@@ -114,7 +116,7 @@ class TextCNN(nn.Module):
         vocab_size: int,
         embed_dim: int = 128,
         num_classes: int = 4,
-        filter_sizes: tuple[int, ...] = (2, 3, 4, 5),
+        filter_sizes: tuple[int, ...] = FILTER_SIZES,
         num_filters: int = 100,
         dropout: float = 0.5,
     ) -> None:
@@ -169,17 +171,28 @@ def evaluate(model, loader, device):
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="AG News TextCNN")
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device = 1, 32, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
-    train_texts, train_labels, test_texts, test_labels = download_ag_news(Path("data"))
+    if args.smoke:
+        topics = [["war", "treaty"], ["match", "goal"], ["stocks", "profit"], ["software", "robot"]]
+        train_texts, train_labels = synthetic_texts(topics, 256, seed=0)
+        test_texts, test_labels = synthetic_texts(topics, 64, seed=1)
+    else:
+        train_texts, train_labels, test_texts, test_labels = download_ag_news(Path("data"))
     print(f"Train: {len(train_texts):,}  Test: {len(test_texts):,}")
 
     vocab = Vocabulary()
@@ -188,8 +201,9 @@ def main() -> None:
 
     train_ds = TextDataset(train_texts, train_labels, vocab)
     test_ds = TextDataset(test_texts, test_labels, vocab)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate, num_workers=2)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate, num_workers=2)
+    workers = 0 if args.smoke else 2
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate, num_workers=workers)
+    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate, num_workers=workers)
 
     model = TextCNN(len(vocab)).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)

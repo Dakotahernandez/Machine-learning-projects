@@ -31,7 +31,8 @@ import numpy as np
 import torch
 from sklearn.cluster import KMeans
 from sklearn.manifold import TSNE
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+from gemma_utils import load_model
 
 OUTPUT_DIR = Path("outputs")
 
@@ -57,26 +58,6 @@ CORPUS = [
     "The Mediterranean diet emphasises fruits, vegetables, whole grains, and olive oil.",
     "Reading books strengthens vocabulary, critical thinking, and empathy.",
 ]
-
-
-def load_model(model_name: str, quant: str, device: str):
-    kwargs = {"device_map": device}
-    if quant == "int8":
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-    elif quant == "int4":
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-    else:
-        kwargs["torch_dtype"] = torch.float16
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    return model, tokenizer
 
 
 @torch.no_grad()
@@ -182,7 +163,7 @@ def main() -> None:
             print(f"  {score:.4f}  {CORPUS[i][:50]}  <->  {CORPUS[j][:50]}")
 
     if "search" in tasks:
-        print(f"\n--- Semantic Search ---")
+        print("\n--- Semantic Search ---")
         print(f"Query: {args.query}")
         q_embed = embed_texts([args.query], model, tokenizer)
         results = semantic_search(q_embed, embeddings, CORPUS, args.top_k)

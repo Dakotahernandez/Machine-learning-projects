@@ -10,6 +10,7 @@ Features:
 
 Usage:
     python cifar10_resnet.py --epochs 50 --device auto
+    python cifar10_resnet.py --smoke
 """
 
 from __future__ import annotations
@@ -90,7 +91,7 @@ def get_device(requested: str) -> torch.device:
     return torch.device(requested)
 
 
-def get_dataloaders(batch_size: int):
+def get_dataloaders(batch_size: int, device: torch.device, smoke: bool = False):
     train_tf = transforms.Compose([
         transforms.RandomCrop(32, padding=4),
         transforms.RandomHorizontalFlip(),
@@ -102,10 +103,15 @@ def get_dataloaders(batch_size: int):
         transforms.ToTensor(),
         transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616)),
     ])
-    train_ds = datasets.CIFAR10("data", train=True, download=True, transform=train_tf)
-    test_ds = datasets.CIFAR10("data", train=False, download=True, transform=test_tf)
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=2, pin_memory=True)
-    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    if smoke:
+        train_ds = datasets.FakeData(64, (3, 32, 32), 10, train_tf)
+        test_ds = datasets.FakeData(32, (3, 32, 32), 10, test_tf)
+    else:
+        train_ds = datasets.CIFAR10("data", train=True, download=True, transform=train_tf)
+        test_ds = datasets.CIFAR10("data", train=False, download=True, transform=test_tf)
+    loader_kwargs = {"num_workers": 0 if smoke else 2, "pin_memory": device.type == "cuda"}
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, **loader_kwargs)
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, **loader_kwargs)
     return train_loader, test_loader
 
 
@@ -167,12 +173,13 @@ def save_predictions(model, loader, device) -> None:
     mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(3, 1, 1)
     std = torch.tensor([0.2470, 0.2435, 0.2616]).view(3, 1, 1)
     fig, axes = plt.subplots(2, 8, figsize=(16, 4))
-    for i, ax in enumerate(axes.flat):
+    for ax in axes.flat:
+        ax.axis("off")
+    for i, ax in zip(range(len(images)), axes.flat):
         img = images[i].cpu() * std + mean
         ax.imshow(img.permute(1, 2, 0).clamp(0, 1).numpy())
         color = "green" if preds[i] == labels[i] else "red"
         ax.set_title(CLASSES[preds[i]], color=color, fontsize=10)
-        ax.axis("off")
     fig.suptitle("CIFAR-10 Predictions (green=correct)")
     fig.tight_layout()
     fig.savefig(OUTPUT_DIR / "cifar10_predictions.png", dpi=150)
@@ -180,25 +187,31 @@ def save_predictions(model, loader, device) -> None:
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="CIFAR-10 ResNet")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=0.1)
     parser.add_argument("--weight-decay", type=float, default=5e-4)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device = 1, 32, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
-    train_loader, test_loader = get_dataloaders(args.batch_size)
+    train_loader, test_loader = get_dataloaders(args.batch_size, device, args.smoke)
     model = CIFARResNet().to(device)
     total_params = sum(p.numel() for p in model.parameters())
     print(f"CIFARResNet: {total_params:,} parameters")
 
     optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs * len(train_loader))
-    scaler = torch.GradScaler()
+    scaler = torch.GradScaler(device.type, enabled=device.type == "cuda")
 
     history = {"train_loss": [], "val_loss": [], "train_acc": [], "val_acc": []}
     best_acc = 0.0

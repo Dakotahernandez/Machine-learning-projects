@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: machine learning/rl_starter
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff pytest
+      # E9: syntax errors, F: undefined names, unused imports and similar
+      - run: ruff check --select E9,F .
+      - run: pytest tests/test_ui_server.py
+
+  smoke:
+    name: ${{ matrix.project }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        project:
+          - supervised_learning
+          - deep_learning
+          - nlp
+          - computer_vision
+          - generative
+          - time_series
+          - reinforcement_learning
+          - gemma
+        include:
+          - { os: windows-latest, project: supervised_learning }
+          - { os: windows-latest, project: nlp }
+          - { os: windows-latest, project: reinforcement_learning }
+          - { os: macos-latest, project: deep_learning }
+          - { os: macos-latest, project: reinforcement_learning }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: machine learning/rl_starter/${{ matrix.project }}/requirements*.txt
+      - name: Install CPU build of PyTorch
+        if: matrix.project != 'supervised_learning'
+        run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - name: Install project requirements
+        run: pip install pytest $(for f in "$PROJECT"/requirements*.txt; do echo "-r $f"; done)
+        env:
+          PROJECT: ${{ matrix.project }}
+      - run: pytest -rP --durations=5 "tests/test_$PROJECT.py"
+        env:
+          PROJECT: ${{ matrix.project }}
+
+  # temporary: what main does today, removed before review
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r nlp/requirements.txt && python -c "import torchtext" || echo "BEFORE nlp failed"
+      - run: pip install -r supervised_learning/requirements.txt
+      - run: python supervised_learning/ml_pipeline.py --dataset iris || echo "BEFORE iris failed"
+      - run: pip install -r time_series/requirements.txt
+      - run: python time_series/lstm_forecaster.py --epochs 1 --horizon 5 || echo "BEFORE horizon failed"
+      - run: pip install -r reinforcement_learning/requirements.txt || echo "BEFORE rl install failed"
+      - run: cd reinforcement_learning && python scripts/train_lunarlander_ppo.py --timesteps 1000 --n-envs 2 || echo "BEFORE rl train failed"

@@ -13,6 +13,7 @@ Features:
 Usage:
     python dcgan.py --epochs 50 --device auto
     python dcgan.py --dataset celeba --epochs 25 --device auto
+    python dcgan.py --smoke
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -94,8 +94,16 @@ def get_device(requested: str) -> torch.device:
     return torch.device(requested)
 
 
-def get_dataloader(dataset_name: str, batch_size: int):
-    if dataset_name == "mnist":
+def get_dataloader(dataset_name: str, batch_size: int, device: torch.device, smoke: bool = False):
+    if smoke:
+        tf = transforms.Compose([
+            transforms.Resize(64),
+            transforms.ToTensor(),
+            transforms.Normalize([0.5], [0.5]),
+        ])
+        ds = datasets.FakeData(32, (1, 28, 28), 10, tf)
+        channels = 1
+    elif dataset_name == "mnist":
         tf = transforms.Compose([
             transforms.Resize(64),
             transforms.ToTensor(),
@@ -122,7 +130,10 @@ def get_dataloader(dataset_name: str, batch_size: int):
         channels = 1
     else:
         raise ValueError(f"Unknown dataset: {dataset_name}")
-    loader = DataLoader(ds, batch_size=batch_size, shuffle=True, num_workers=2, pin_memory=True, drop_last=True)
+    loader = DataLoader(
+        ds, batch_size=batch_size, shuffle=True, drop_last=True,
+        num_workers=0 if smoke else 2, pin_memory=device.type == "cuda",
+    )
     return loader, channels
 
 
@@ -150,6 +161,7 @@ def save_interpolation(gen, device, channels: int) -> None:
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="DCGAN")
     parser.add_argument("--dataset", choices=["mnist", "fashion", "celeba"], default="mnist")
     parser.add_argument("--epochs", type=int, default=50)
@@ -157,12 +169,17 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--save-every", type=int, default=5, help="Save image grid every N epochs")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device, args.dataset = 1, 16, "cpu", "mnist"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
-    loader, channels = get_dataloader(args.dataset, args.batch_size)
+    loader, channels = get_dataloader(args.dataset, args.batch_size, device, args.smoke)
     gen = Generator(LATENT_DIM, channels).to(device)
     disc = Discriminator(channels).to(device)
 
@@ -223,7 +240,7 @@ def main() -> None:
         avg_g = g_loss_sum / n_batches
         avg_d = d_loss_sum / n_batches
 
-        if epoch % args.save_every == 0 or epoch == 1:
+        if epoch % args.save_every == 0 or epoch in (1, args.epochs):
             gen.eval()
             with torch.no_grad():
                 samples = gen(fixed_noise)

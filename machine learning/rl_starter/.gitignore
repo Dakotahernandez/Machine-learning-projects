@@ -43,6 +43,7 @@ data/
 datasets/
 
 # Logs & experiment tracking
+outputs/
 runs/
 logs/
 wandb/

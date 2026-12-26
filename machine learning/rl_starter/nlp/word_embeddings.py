@@ -7,6 +7,7 @@ with t-SNE, and solves word analogies.
 Usage:
     python word_embeddings.py --epochs 5
     python word_embeddings.py --corpus path/to/text.txt --epochs 10
+    python word_embeddings.py --smoke
 """
 
 from __future__ import annotations
@@ -25,19 +26,19 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
+from data_utils import download, synthetic_texts
+
 OUTPUT_DIR = Path("outputs")
 
 
 def get_sample_text() -> str:
     """Return a built-in sample corpus for demo purposes."""
-    import urllib.request
     url = "https://www.gutenberg.org/cache/epub/1661/pg1661.txt"
     cache = Path("data/sherlock.txt")
     if cache.exists():
         return cache.read_text(encoding="utf-8")
-    cache.parent.mkdir(parents=True, exist_ok=True)
     print("Downloading sample corpus (Sherlock Holmes) ...")
-    urllib.request.urlretrieve(url, cache)
+    download(url, cache)
     return cache.read_text(encoding="utf-8")
 
 
@@ -64,7 +65,7 @@ class Vocabulary:
             freqs.append(freq)
         self.stoi = {w: i for i, w in enumerate(self.itos)}
         self.freqs = np.array(freqs, dtype=np.float64)
-        self.freqs = self.freqs ** 0.75  # subsampling
+        self.freqs = self.freqs ** 0.75  # smoothed unigram distribution for negative sampling
         self.freqs /= self.freqs.sum()
 
     def __len__(self) -> int:
@@ -144,10 +145,15 @@ def solve_analogy(vocab: Vocabulary, embeddings: np.ndarray, a: str, b: str, c: 
 def save_tsne(vocab: Vocabulary, embeddings: np.ndarray, n_words: int = 200) -> None:
     from sklearn.manifold import TSNE
 
+    n_words = min(n_words, len(vocab))
+    if n_words < 5:
+        print("  Too few words for a t-SNE plot, skipping")
+        return
+
     OUTPUT_DIR.mkdir(exist_ok=True)
     E = embeddings[:n_words]
     words = vocab.itos[:n_words]
-    tsne = TSNE(n_components=2, perplexity=30, random_state=42)
+    tsne = TSNE(n_components=2, perplexity=min(30, n_words - 1), random_state=42)
     coords = tsne.fit_transform(E)
 
     fig, ax = plt.subplots(figsize=(14, 10))
@@ -162,6 +168,7 @@ def save_tsne(vocab: Vocabulary, embeddings: np.ndarray, n_words: int = 200) -> 
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="Word2Vec Skip-Gram")
     parser.add_argument("--corpus", type=str, default=None, help="Path to text file")
     parser.add_argument("--epochs", type=int, default=5)
@@ -169,9 +176,17 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--neg-samples", type=int, default=5)
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.embed_dim = 1, 16
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    if args.corpus:
+    if args.smoke:
+        topics = [["king", "queen", "crown", "castle"], ["man", "woman", "child", "house"], ["good", "better", "bad", "worse"]]
+        text = " ".join(synthetic_texts(topics, 300, seed=0)[0])
+    elif args.corpus:
         text = Path(args.corpus).read_text(encoding="utf-8")
     else:
         text = get_sample_text()
@@ -182,9 +197,11 @@ def main() -> None:
     vocab = Vocabulary(min_freq=5, max_size=10_000)
     vocab.build(tokens)
     print(f"Vocabulary: {len(vocab):,} words")
+    if len(vocab) < 2:
+        raise SystemExit(f"Corpus too small: fewer than 2 words appear at least {vocab.min_freq} times")
 
     dataset = SkipGramDataset(tokens, vocab, window=5)
-    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, num_workers=2)
+    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, num_workers=0 if args.smoke else 2)
     print(f"Training pairs: {len(dataset):,}\n")
 
     model = SkipGram(len(vocab), args.embed_dim)
@@ -206,7 +223,7 @@ def main() -> None:
 
     # analogies
     print("\nWord Analogies:")
-    for a, b, c in [("king", "man", "woman"), ("good", "better", "bad")]:
+    for a, b, c in [("man", "king", "woman"), ("good", "better", "bad")]:
         results = solve_analogy(vocab, embeddings, a, b, c, top_k=3)
         if results:
             answers = ", ".join(f"{w} ({s:.3f})" for w, s in results)

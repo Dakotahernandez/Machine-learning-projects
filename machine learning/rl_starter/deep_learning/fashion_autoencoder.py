@@ -5,10 +5,10 @@ Features:
   - Convolutional encoder/decoder with latent bottleneck
   - Reconstruction visualization
   - t-SNE of latent space coloured by class
-  - Anomaly detection via reconstruction error
 
 Usage:
     python fashion_autoencoder.py --epochs 20 --device auto
+    python fashion_autoencoder.py --smoke
 """
 
 from __future__ import annotations
@@ -109,15 +109,15 @@ def save_reconstructions(model, loader, device) -> None:
     images = images[:10].to(device)
     recon, _ = model(images)
     fig, axes = plt.subplots(2, 10, figsize=(14, 3))
-    for i in range(10):
+    for ax in axes.flat:
+        ax.axis("off")
+    for i in range(len(images)):
         axes[0, i].imshow(images[i].cpu().squeeze(), cmap="gray")
-        axes[0, i].axis("off")
         if i == 0:
-            axes[0, i].set_ylabel("Original", fontsize=10)
+            axes[0, i].set_title("Original", fontsize=10)
         axes[1, i].imshow(recon[i].cpu().squeeze(), cmap="gray")
-        axes[1, i].axis("off")
         if i == 0:
-            axes[1, i].set_ylabel("Reconstructed", fontsize=10)
+            axes[1, i].set_title("Reconstructed", fontsize=10)
     fig.suptitle("Fashion-MNIST Autoencoder Reconstructions")
     fig.tight_layout()
     fig.savefig(OUTPUT_DIR / "fashion_reconstructions.png", dpi=150)
@@ -157,22 +157,33 @@ def save_latent_tsne(model, loader, device) -> None:
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="Fashion-MNIST Autoencoder")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--latent-dim", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device = 1, 32, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
     transform = transforms.Compose([transforms.ToTensor()])
-    train_ds = datasets.FashionMNIST("data", train=True, download=True, transform=transform)
-    test_ds = datasets.FashionMNIST("data", train=False, download=True, transform=transform)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    if args.smoke:
+        train_ds = datasets.FakeData(128, (1, 28, 28), 10, transform)
+        test_ds = datasets.FakeData(64, (1, 28, 28), 10, transform)
+    else:
+        train_ds = datasets.FashionMNIST("data", train=True, download=True, transform=transform)
+        test_ds = datasets.FashionMNIST("data", train=False, download=True, transform=transform)
+    loader_kwargs = {"num_workers": 0 if args.smoke else 2, "pin_memory": device.type == "cuda"}
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, **loader_kwargs)
+    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, **loader_kwargs)
 
     model = ConvAutoencoder(args.latent_dim).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)

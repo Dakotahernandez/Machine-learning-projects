@@ -11,7 +11,8 @@ Features:
   - Top-k retrieval with relevance scores
   - Context-aware prompt construction
   - Built-in demo corpus if no documents supplied
-  - Save / load index and chunks
+  - Long documents split into overlapping chunks
+  - Optional export of the index and chunks
   - Quantisation support (INT8 / INT4)
 
 Usage:
@@ -30,7 +31,8 @@ from pathlib import Path
 import faiss
 import numpy as np
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+from gemma_utils import load_model, split_words
 
 OUTPUT_DIR = Path("outputs")
 
@@ -48,26 +50,6 @@ DEMO_CORPUS = [
     "Cosine similarity measures the angle between two vectors. A value of 1 means identical direction, 0 means orthogonal, and -1 means opposite direction.",
     "Embedding models represent text as dense vectors in a continuous space where semantically similar texts have nearby representations.",
 ]
-
-
-def load_model(model_name: str, quant: str, device: str):
-    kwargs = {"device_map": device}
-    if quant == "int8":
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-    elif quant == "int4":
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-    else:
-        kwargs["torch_dtype"] = torch.float16
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    return model, tokenizer
 
 
 @torch.no_grad()
@@ -94,34 +76,38 @@ def build_index(embeddings: np.ndarray) -> faiss.IndexFlatIP:
 
 
 def retrieve(query_embed: np.ndarray, index, chunks: list[str], top_k: int = 3):
-    scores, indices = index.search(query_embed, top_k)
+    # FAISS pads missing results with index -1, which would quietly pick the last chunk
+    scores, indices = index.search(query_embed, min(top_k, len(chunks)))
     results = []
     for score, idx in zip(scores[0], indices[0]):
         results.append({"chunk": chunks[idx], "score": float(score), "index": int(idx)})
     return results
 
 
-def load_documents(docs_path: str | None) -> list[str]:
-    if docs_path and Path(docs_path).exists():
-        p = Path(docs_path)
-        texts = []
-        for f in sorted(p.glob("*.txt")):
-            texts.append(f.read_text(encoding="utf-8").strip())
-        if texts:
-            print(f"Loaded {len(texts)} documents from {p}")
-            return texts
-    print("Using built-in demo corpus (12 passages)")
+def load_documents(docs_path: str | None, max_words: int = 200, overlap: int = 40) -> list[str]:
+    """Read every .txt file and split it into chunks short enough to be embedded whole."""
+    if docs_path:
+        files = sorted(Path(docs_path).glob("*.txt"))
+        chunks = [c for f in files for c in split_words(f.read_text(encoding="utf-8"), max_words, overlap)]
+        if chunks:
+            print(f"Loaded {len(files)} documents from {docs_path}, split into {len(chunks)} chunks")
+            return chunks
+        print(f"Warning: no text found in {docs_path} (looked for *.txt)")
+    print(f"Using built-in demo corpus ({len(DEMO_CORPUS)} passages)")
     return DEMO_CORPUS
 
 
-def generate_answer(query: str, context: list[str], model, tokenizer, max_new: int = 256) -> str:
+def build_prompt(query: str, context: list[str]) -> str:
     ctx_block = "\n\n".join(f"[{i+1}] {c}" for i, c in enumerate(context))
-    prompt = (
+    return (
         f"<start_of_turn>user\nAnswer the question using only the provided context.\n\n"
         f"Context:\n{ctx_block}\n\nQuestion: {query}<end_of_turn>\n"
         f"<start_of_turn>model\n"
     )
-    inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048).to(model.device)
+
+
+def generate_answer(query: str, context: list[str], model, tokenizer, max_new: int = 256) -> str:
+    inputs = tokenizer(build_prompt(query, context), return_tensors="pt", truncation=True, max_length=8192).to(model.device)
     out = model.generate(
         **inputs,
         max_new_tokens=max_new,
@@ -165,7 +151,7 @@ def main() -> None:
     query_embed = embed_texts([args.query], model, tokenizer)
     results = retrieve(query_embed, index, chunks, top_k=args.top_k)
 
-    print(f"\nTop-{args.top_k} retrieved passages:")
+    print(f"\nTop-{len(results)} retrieved passages:")
     for r in results:
         score_str = f"{r['score']:.4f}"
         print(f"  [{r['index']}] (score={score_str})")

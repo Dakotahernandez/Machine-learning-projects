@@ -9,6 +9,7 @@ Features:
 
 Usage:
     python mnist_cnn.py --epochs 10 --device auto
+    python mnist_cnn.py --smoke
 """
 
 from __future__ import annotations
@@ -129,11 +130,12 @@ def save_predictions(model, loader, device, tag: str) -> None:
     images, labels = images.to(device), labels.to(device)
     preds = model(images).argmax(1)
     fig, axes = plt.subplots(2, 8, figsize=(14, 4))
-    for i, ax in enumerate(axes.flat):
+    for ax in axes.flat:
+        ax.axis("off")
+    for i, ax in zip(range(len(images)), axes.flat):
         ax.imshow(images[i].cpu().squeeze(), cmap="gray")
         color = "green" if preds[i] == labels[i] else "red"
         ax.set_title(f"{preds[i].item()}", color=color, fontsize=14)
-        ax.axis("off")
     fig.suptitle("Sample Predictions (green=correct, red=wrong)")
     fig.tight_layout()
     fig.savefig(OUTPUT_DIR / f"{tag}_predictions.png", dpi=150)
@@ -141,21 +143,32 @@ def save_predictions(model, loader, device, tag: str) -> None:
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="MNIST CNN")
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device = 1, 32, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
     transform = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
-    train_ds = datasets.MNIST("data", train=True, download=True, transform=transform)
-    test_ds = datasets.MNIST("data", train=False, download=True, transform=transform)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    if args.smoke:
+        train_ds = datasets.FakeData(128, (1, 28, 28), 10, transform)
+        test_ds = datasets.FakeData(64, (1, 28, 28), 10, transform)
+    else:
+        train_ds = datasets.MNIST("data", train=True, download=True, transform=transform)
+        test_ds = datasets.MNIST("data", train=False, download=True, transform=transform)
+    loader_kwargs = {"num_workers": 0 if args.smoke else 2, "pin_memory": device.type == "cuda"}
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, **loader_kwargs)
+    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, **loader_kwargs)
 
     model = MNISTNet().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)

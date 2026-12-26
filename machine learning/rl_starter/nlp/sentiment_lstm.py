@@ -6,10 +6,11 @@ Features:
   - Learned word embeddings
   - Bidirectional LSTM with dropout
   - Packed sequences for efficient variable-length processing
-  - Training curves and per-class metrics
+  - Training curves
 
 Usage:
     python sentiment_lstm.py --epochs 5 --device auto
+    python sentiment_lstm.py --smoke
 """
 
 from __future__ import annotations
@@ -22,12 +23,13 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 import torch
 import torch.nn as nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_sequence
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
+
+from data_utils import download, synthetic_texts
 
 OUTPUT_DIR = Path("outputs")
 
@@ -36,20 +38,24 @@ OUTPUT_DIR = Path("outputs")
 
 def download_imdb(data_dir: Path) -> Path:
     """Download IMDB dataset if not present."""
+    import shutil
     import tarfile
-    import urllib.request
 
     url = "https://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"
     tar_path = data_dir / "aclImdb_v1.tar.gz"
     extracted = data_dir / "aclImdb"
     if extracted.exists():
         return extracted
-    data_dir.mkdir(parents=True, exist_ok=True)
-    print("Downloading IMDB dataset ...")
-    urllib.request.urlretrieve(url, tar_path)
+    print("Downloading IMDB dataset (about 80 MB) ...")
+    download(url, tar_path)
     print("Extracting ...")
+    # extract next door and rename, so a stopped extraction is not mistaken for the full dataset
+    unpacking = data_dir / "aclImdb_unpacking"
+    shutil.rmtree(unpacking, ignore_errors=True)
     with tarfile.open(tar_path, "r:gz") as tf:
-        tf.extractall(data_dir, filter="data")
+        tf.extractall(unpacking, filter="data")
+    (unpacking / "aclImdb").rename(extracted)
+    shutil.rmtree(unpacking, ignore_errors=True)
     tar_path.unlink()
     return extracted
 
@@ -111,7 +117,8 @@ class IMDBDataset(Dataset):
         return len(self.texts)
 
     def __getitem__(self, idx: int):
-        ids = self.vocab.encode(self.texts[idx])[: self.max_len]
+        # a text with no known characters still needs one token: packed sequences reject length 0
+        ids = self.vocab.encode(self.texts[idx])[: self.max_len] or [self.vocab.stoi[self.vocab.UNK]]
         return torch.tensor(ids, dtype=torch.long), self.labels[idx], len(ids)
 
 
@@ -212,20 +219,31 @@ def save_curves(history: dict) -> None:
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="IMDB Sentiment LSTM")
     parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.batch_size, args.device = 1, 32, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
     # data
-    imdb_root = download_imdb(Path("data"))
-    train_texts, train_labels = load_imdb_split(imdb_root, "train")
-    test_texts, test_labels = load_imdb_split(imdb_root, "test")
+    if args.smoke:
+        topics = [["awful", "boring", "worst", "dull"], ["great", "loved", "superb", "fun"]]
+        train_texts, train_labels = synthetic_texts(topics, 200, seed=0)
+        test_texts, test_labels = synthetic_texts(topics, 60, seed=1)
+    else:
+        imdb_root = download_imdb(Path("data"))
+        train_texts, train_labels = load_imdb_split(imdb_root, "train")
+        test_texts, test_labels = load_imdb_split(imdb_root, "test")
 
     vocab = Vocabulary(min_freq=5, max_size=25_000)
     vocab.build(train_texts)
@@ -233,8 +251,9 @@ def main() -> None:
 
     train_ds = IMDBDataset(train_texts, train_labels, vocab)
     test_ds = IMDBDataset(test_texts, test_labels, vocab)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn, num_workers=2)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn, num_workers=2)
+    workers = 0 if args.smoke else 2
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn, num_workers=workers)
+    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn, num_workers=workers)
 
     model = SentimentLSTM(len(vocab)).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)

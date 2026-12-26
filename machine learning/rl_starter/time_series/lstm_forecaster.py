@@ -8,11 +8,12 @@ Features:
   - Sliding window dataset creation
   - Multi-step ahead prediction
   - MinMax scaling with inverse transform for plotting
-  - Forecast vs actual with shaded confidence intervals
+  - Forecast vs actual plot
 
 Usage:
     python lstm_forecaster.py --epochs 50 --device auto
     python lstm_forecaster.py --csv data.csv --column price --epochs 100
+    python lstm_forecaster.py --smoke
 """
 
 from __future__ import annotations
@@ -49,9 +50,11 @@ class MinMaxScaler:
         self.min_ = 0.0
         self.max_ = 1.0
 
-    def fit_transform(self, data: np.ndarray) -> np.ndarray:
+    def fit(self, data: np.ndarray) -> None:
         self.min_ = float(data.min())
         self.max_ = float(data.max())
+
+    def transform(self, data: np.ndarray) -> np.ndarray:
         return (data - self.min_) / (self.max_ - self.min_ + 1e-8)
 
     def inverse_transform(self, data: np.ndarray) -> np.ndarray:
@@ -128,11 +131,12 @@ def save_forecast_plot(
     scaler: MinMaxScaler,
 ) -> None:
     OUTPUT_DIR.mkdir(exist_ok=True)
-    actual_inv = scaler.inverse_transform(actual)
-    pred_inv = scaler.inverse_transform(predicted.flatten())
+    # `actual` is already in original units; only the model output needs scaling back.
+    # With horizon > 1 the first predicted step is plotted.
+    pred_inv = scaler.inverse_transform(predicted[:, 0])
 
     fig, ax = plt.subplots(figsize=(14, 5))
-    ax.plot(actual_inv, label="Actual", alpha=0.7)
+    ax.plot(actual, label="Actual", alpha=0.7)
     offset = window  # predictions start after first window
     pred_x = np.arange(offset, offset + len(pred_inv))
     ax.plot(pred_x, pred_inv, label="Predicted", alpha=0.8)
@@ -159,7 +163,31 @@ def save_loss_curve(losses: list[float]) -> None:
     plt.close(fig)
 
 
+def load_series(csv_path: str, column: str | None) -> np.ndarray:
+    """Read one numeric column. Without a name, take the first numeric one (the first column is often a date)."""
+    import pandas as pd
+
+    df = pd.read_csv(csv_path)
+    if column is None:
+        numeric = df.select_dtypes(include="number").columns
+        if len(numeric) == 0:
+            raise SystemExit(f"No numeric column in {csv_path}. Columns: {list(df.columns)}")
+        column = numeric[0]
+    elif column not in df.columns:
+        raise SystemExit(f"Column '{column}' not found. Columns: {list(df.columns)}")
+    return df[column].dropna().to_numpy(dtype=np.float32)
+
+
+def holdout_mse(predictions: np.ndarray, data: np.ndarray, train_size: int, window: int) -> float:
+    """MSE over every window whose whole target lies in the test part of the series."""
+    horizon = predictions.shape[1]
+    starts = np.arange(max(0, train_size - window), len(predictions))
+    targets = np.stack([data[s + window: s + window + horizon] for s in starts])
+    return float(np.mean((predictions[starts] - targets) ** 2))
+
+
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="LSTM Time Series Forecaster")
     parser.add_argument("--csv", type=str, default=None, help="CSV file path")
     parser.add_argument("--column", type=str, default=None, help="Column to forecast")
@@ -169,25 +197,31 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.device = 1, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
     # load data
     if args.csv:
-        import pandas as pd
-        df = pd.read_csv(args.csv)
-        col = args.column or df.columns[0]
-        raw = df[col].values.astype(np.float32)
+        raw = load_series(args.csv, args.column)
     else:
         print("Using synthetic data (sine + trend + noise)")
-        raw = generate_synthetic(2000)
+        raw = generate_synthetic(400 if args.smoke else 2000)
 
+    train_size = int(len(raw) * 0.8)
+    if train_size < args.window + args.horizon:
+        raise SystemExit(f"Series too short: {train_size} training steps for window {args.window} + horizon {args.horizon}")
+
+    # fit on the training part only, so the scaler never sees the test range
     scaler = MinMaxScaler()
-    data = scaler.fit_transform(raw)
-
-    train_size = int(len(data) * 0.8)
+    scaler.fit(raw[:train_size])
+    data = scaler.transform(raw)
     train_data = data[:train_size]
     test_data = data  # we predict over full range for plotting
 
@@ -215,10 +249,7 @@ def main() -> None:
     save_loss_curve(losses)
 
     # metrics on test portion
-    test_start = train_size - args.window
-    test_preds = predictions[test_start:]
-    test_actual = data[train_size: train_size + len(test_preds)]
-    mse = float(np.mean((test_preds.flatten() - test_actual) ** 2))
+    mse = holdout_mse(predictions, data, train_size, args.window)
     print(f"\nTest MSE (normalised): {mse:.6f}")
     print("Done ✓")
 

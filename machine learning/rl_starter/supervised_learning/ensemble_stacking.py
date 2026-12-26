@@ -7,6 +7,7 @@ and compares them to voting ensembles and individual models.
 Usage:
     python ensemble_stacking.py --dataset iris
     python ensemble_stacking.py --dataset diabetes
+    python ensemble_stacking.py --smoke
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import argparse
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 from pathlib import Path
 from sklearn.datasets import load_iris, load_wine, load_digits, load_diabetes
 from sklearn.ensemble import (
@@ -47,10 +47,10 @@ DATASETS = {
 OUTPUT_DIR = Path("outputs")
 
 
-def build_classifiers():
+def build_classifiers(n_estimators: int = 100):
     base = [
-        ("rf", RandomForestClassifier(n_estimators=100, random_state=42)),
-        ("gb", GradientBoostingClassifier(n_estimators=100, random_state=42)),
+        ("rf", RandomForestClassifier(n_estimators=n_estimators, random_state=42)),
+        ("gb", GradientBoostingClassifier(n_estimators=n_estimators, random_state=42)),
         ("svm", Pipeline([("scale", StandardScaler()), ("svc", SVC(probability=True, random_state=42))])),
         ("knn", Pipeline([("scale", StandardScaler()), ("knn", KNeighborsClassifier())])),
     ]
@@ -73,10 +73,10 @@ def build_classifiers():
     }
 
 
-def build_regressors():
+def build_regressors(n_estimators: int = 100):
     base = [
-        ("rf", RandomForestRegressor(n_estimators=100, random_state=42)),
-        ("gb", GradientBoostingRegressor(n_estimators=100, random_state=42)),
+        ("rf", RandomForestRegressor(n_estimators=n_estimators, random_state=42)),
+        ("gb", GradientBoostingRegressor(n_estimators=n_estimators, random_state=42)),
         ("svr", Pipeline([("scale", StandardScaler()), ("svr", SVR())])),
         ("knn", Pipeline([("scale", StandardScaler()), ("knn", KNeighborsRegressor())])),
     ]
@@ -98,10 +98,19 @@ def build_regressors():
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="Ensemble Stacking Comparison")
-    parser.add_argument("--dataset", choices=list(DATASETS.keys()), required=True)
+    parser.add_argument("--dataset", choices=list(DATASETS.keys()), default=None)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small models, iris unless told otherwise")
     args = parser.parse_args()
+    if args.smoke:
+        args.dataset = args.dataset or "iris"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    if not args.dataset:
+        parser.error("the following arguments are required: --dataset")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    n_estimators = 10 if args.smoke else 100
 
     loader, task = DATASETS[args.dataset]
     data = loader()
@@ -111,14 +120,14 @@ def main() -> None:
         X_train, X_test, y_train, y_test = train_test_split(
             X, y, test_size=0.2, random_state=args.seed, stratify=y
         )
-        models = build_classifiers()
+        models = build_classifiers(n_estimators)
         scoring = "accuracy"
         cv = StratifiedKFold(5, shuffle=True, random_state=args.seed)
     else:
         X_train, X_test, y_train, y_test = train_test_split(
             X, y, test_size=0.2, random_state=args.seed
         )
-        models = build_regressors()
+        models = build_regressors(n_estimators)
         scoring = "r2"
         cv = 5
 

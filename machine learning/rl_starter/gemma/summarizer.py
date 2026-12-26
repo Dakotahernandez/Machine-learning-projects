@@ -11,7 +11,7 @@ Features:
   - Bullet-point or prose output styles
   - Adjustable compression ratio via max output tokens
   - Quantisation support (INT8 / INT4)
-  - Reads from file, stdin, or built-in demo text
+  - Reads from a file, the command line, or built-in demo text
 
 Usage:
     python summarizer.py --file paper.txt --style bullets
@@ -22,10 +22,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+from gemma_utils import load_model, split_words
 
 OUTPUT_DIR = Path("outputs")
 
@@ -66,42 +68,34 @@ more practical for real-world applications.
 """.strip()
 
 
-def load_model(model_name: str, quant: str, device: str):
-    kwargs = {"device_map": device}
-    if quant == "int8":
-        kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
-    elif quant == "int4":
-        kwargs["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_quant_type="nf4",
-        )
-    else:
-        kwargs["torch_dtype"] = torch.float16
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    return model, tokenizer
-
-
 def chunk_text(text: str, tokenizer, max_chunk_tokens: int = 1500) -> list[str]:
-    """Split text into chunks that fit within the token budget."""
-    sentences = text.replace("\n", " ").split(". ")
-    chunks, current = [], []
+    """Split text at sentence ends into chunks that fit within the token budget."""
+
+    def count(piece: str) -> int:
+        return len(tokenizer.encode(piece, add_special_tokens=False))
+
+    pieces = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        size = count(sentence)
+        if size <= max_chunk_tokens:
+            pieces.append((sentence, size))
+            continue
+        # one "sentence" over the whole budget (a table, a log, no punctuation): cut it by words
+        n_words = len(sentence.split())
+        for part in split_words(sentence, max(1, n_words * max_chunk_tokens // (size * 2))):
+            pieces.append((part, count(part)))
+
+    chunks: list[str] = []
+    current: list[str] = []
     current_len = 0
-
-    for sent in sentences:
-        sent_tokens = len(tokenizer.encode(sent, add_special_tokens=False))
-        if current_len + sent_tokens > max_chunk_tokens and current:
-            chunks.append(". ".join(current) + ".")
+    for piece, size in pieces:
+        if current and current_len + size > max_chunk_tokens:
+            chunks.append(" ".join(current))
             current, current_len = [], 0
-        current.append(sent.strip())
-        current_len += sent_tokens
-
+        current.append(piece)
+        current_len += size
     if current:
-        chunks.append(". ".join(current) + ".")
+        chunks.append(" ".join(current))
     return chunks
 
 

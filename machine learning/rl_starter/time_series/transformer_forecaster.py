@@ -6,6 +6,7 @@ sequence-to-one prediction on time series data.
 
 Usage:
     python transformer_forecaster.py --epochs 30 --device auto
+    python transformer_forecaster.py --smoke
 """
 
 from __future__ import annotations
@@ -35,8 +36,10 @@ class MinMaxScaler:
     def __init__(self):
         self.min_, self.max_ = 0.0, 1.0
 
-    def fit_transform(self, data):
+    def fit(self, data):
         self.min_, self.max_ = float(data.min()), float(data.max())
+
+    def transform(self, data):
         return (data - self.min_) / (self.max_ - self.min_ + 1e-8)
 
     def inverse_transform(self, data):
@@ -80,10 +83,11 @@ class TransformerForecaster(nn.Module):
         num_layers: int = 3,
         dim_feedforward: int = 128,
         dropout: float = 0.1,
+        max_len: int = 500,
     ) -> None:
         super().__init__()
         self.input_proj = nn.Linear(input_dim, d_model)
-        self.pos_enc = PositionalEncoding(d_model)
+        self.pos_enc = PositionalEncoding(d_model, max_len)
         encoder_layer = nn.TransformerEncoderLayer(
             d_model=d_model, nhead=nhead, dim_feedforward=dim_feedforward,
             dropout=dropout, batch_first=True,
@@ -130,27 +134,37 @@ def predict_all(model, dataset, device):
 
 
 def main() -> None:
+    global OUTPUT_DIR
     parser = argparse.ArgumentParser(description="Transformer Time Series Forecaster")
     parser.add_argument("--window", type=int, default=50)
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--smoke", action="store_true", help="Quick check: small random data, 1 epoch, CPU, no download")
     args = parser.parse_args()
+    if args.smoke:
+        args.epochs, args.device = 1, "cpu"
+        OUTPUT_DIR = OUTPUT_DIR / "smoke"  # keep real results untouched
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     device = get_device(args.device)
     print(f"Device: {device}")
 
-    raw = generate_synthetic(2000)
-    scaler = MinMaxScaler()
-    data = scaler.fit_transform(raw)
+    raw = generate_synthetic(400 if args.smoke else 2000)
+    train_size = int(len(raw) * 0.8)
+    if train_size <= args.window:
+        raise SystemExit(f"--window must be below {train_size} for this series")
 
-    train_size = int(len(data) * 0.8)
+    # fit on the training part only, so the scaler never sees the test range
+    scaler = MinMaxScaler()
+    scaler.fit(raw[:train_size])
+    data = scaler.transform(raw)
     train_ds = TSDataset(data[:train_size], args.window)
     full_ds = TSDataset(data, args.window)
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True)
 
-    model = TransformerForecaster().to(device)
+    model = TransformerForecaster(max_len=max(500, args.window)).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     criterion = nn.MSELoss()
@@ -167,13 +181,12 @@ def main() -> None:
             print(f"  Epoch {epoch:3d}  MSE={loss:.6f}")
 
     predictions = predict_all(model, full_ds, device)
-    actual_inv = scaler.inverse_transform(raw)
     pred_inv = scaler.inverse_transform(predictions.flatten())
 
     OUTPUT_DIR.mkdir(exist_ok=True)
 
     fig, ax = plt.subplots(figsize=(14, 5))
-    ax.plot(actual_inv, label="Actual", alpha=0.7)
+    ax.plot(raw, label="Actual", alpha=0.7)
     pred_x = np.arange(args.window, args.window + len(pred_inv))
     ax.plot(pred_x, pred_inv, label="Transformer", alpha=0.8)
     ax.axvline(train_size, color="gray", linestyle="--", alpha=0.5, label="Train/Test split")
